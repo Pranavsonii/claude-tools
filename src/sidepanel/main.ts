@@ -1,4 +1,4 @@
-import { URLS } from '../selectors';
+import { DOM, URLS } from '../selectors';
 import { extractActions } from '../shared/actions';
 import { DEFAULT_SETTINGS, getSettings, onSettingsChanged, setSetting, SETTING_LABELS, type Settings } from '../shared/settings';
 import { STATUS_TEXT, type PinStatus } from '../shared/status';
@@ -109,7 +109,7 @@ async function openInChat(chatId: string, msg: ToContent, pending: Omit<PendingJ
     try {
       return await chrome.tabs.sendMessage<ToContent, JumpResult>(tab.id, msg);
     } catch {
-      setStatus('Reload the claude.ai tab so Claude Pins can connect to it.');
+      setStatus('Reload the claude.ai tab so Claude Tools can connect to it.');
       return undefined;
     }
   }
@@ -210,8 +210,30 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
   return node;
 }
 
-function actionBtn(label: string, icon: string, onClick: () => void): HTMLButtonElement {
-  const b = el('button', { type: 'button', title: label, textContent: icon });
+/** Thin line icons in the style of claude.ai's own UI. */
+const ICONS = {
+  todos: '<path d="M4 6.5l1.5 1.5L8.5 5M4 15.5l1.5 1.5 3-3M12 7h8M12 16h8"/>',
+  edit: '<path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17v3zM14.5 7.5l3 3"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
+  chevron: '<path d="M9 6l6 6-6 6"/>',
+};
+type IconName = keyof typeof ICONS;
+
+function icon(name: IconName, size = 16): string {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+}
+
+/** Old pins may carry claude.ai's hidden screen-reader label ("Claude responded: …"). */
+function clean(text: string): string {
+  let t = text;
+  for (const re of DOM.hiddenPrefixes) t = t.replace(re, '');
+  return t;
+}
+
+function actionBtn(label: string, iconName: IconName, onClick: () => void): HTMLButtonElement {
+  const b = el('button', { type: 'button', title: label, innerHTML: icon(iconName) });
   b.setAttribute('aria-label', label);
   b.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -237,7 +259,7 @@ function section(view: 'pins' | 'todos', chatId: string, title: string, count: s
   const summary = el(
     'summary',
     {},
-    el('span', { className: 'chev', textContent: '›' }),
+    el('span', { className: 'chev', innerHTML: icon('chevron', 14) }),
     el('span', { className: 'gtitle', textContent: title }),
   );
   if (isCurrent) summary.append(el('span', { className: 'here', textContent: 'This chat' }));
@@ -258,18 +280,18 @@ function orderChats(ids: string[], latest: (id: string) => number): string[] {
 
 function pinItem(pin: Pin): HTMLLIElement {
   const li = el('li', { className: 'pin' });
-  const title = el('button', { className: 'title', type: 'button', textContent: pin.title, title: 'Jump to this response' });
+  const title = el('button', { className: 'title', type: 'button', textContent: clean(pin.title), title: 'Jump to this response' });
   title.addEventListener('click', () => void openPin(pin));
 
   const actions = el(
     'div',
     { className: 'actions' },
-    actionBtn('Make todos', '☑', () => void makeTodos(pin)),
-    actionBtn('Rename', '✎', () =>
-      inlineEdit(title, pin.title, 'Pin title', (v) => updatePin(pin.chatId, pin.id, { title: v, customTitle: true })),
+    actionBtn('Make todos', 'todos', () => void makeTodos(pin)),
+    actionBtn('Rename', 'edit', () =>
+      inlineEdit(title, clean(pin.title), 'Pin title', (v) => updatePin(pin.chatId, pin.id, { title: v, customTitle: true })),
     ),
-    actionBtn('Copy as Markdown', '⧉', () => void copyMarkdown(pin)),
-    actionBtn('Unpin', '✕', () => void removePin(pin.chatId, pin.id).then(() => ui.flags.delete(pin.id))),
+    actionBtn('Copy as Markdown', 'copy', () => void copyMarkdown(pin)),
+    actionBtn('Unpin', 'close', () => void removePin(pin.chatId, pin.id).then(() => ui.flags.delete(pin.id))),
   );
 
   const meta = el('div', { className: 'meta' }, `Pinned ${formatDate(pin.createdAt)}`);
@@ -279,7 +301,7 @@ function pinItem(pin: Pin): HTMLLIElement {
   if (flag) meta.append(el('span', { className: 'flag', textContent: flag }));
   if (stale) li.classList.add('stale');
 
-  li.append(title, actions, el('div', { className: 'excerpt', textContent: pin.excerpt }), meta);
+  li.append(title, actions, el('div', { className: 'excerpt', textContent: clean(pin.excerpt) }), meta);
   return li;
 }
 
@@ -320,15 +342,15 @@ function todoItem(todo: Todo): HTMLLIElement {
   const text = el('span', { className: 'ttext', textContent: todo.text });
   const body = el('div', { className: 'tbody' }, text);
   if (todo.note) body.append(el('span', { className: 'tnote', textContent: todo.note }));
-  const src = el('button', { className: 'tsrc', type: 'button', textContent: `↗ ${todo.source.title}`, title: 'Jump to the response this came from' });
+  const src = el('button', { className: 'tsrc', type: 'button', textContent: `↗ ${clean(todo.source.title)}`, title: 'Jump to the response this came from' });
   src.addEventListener('click', () => void openTodoSource(todo));
   body.append(src);
 
   const actions = el(
     'div',
     { className: 'actions' },
-    actionBtn('Edit', '✎', () => inlineEdit(text, todo.text, 'Todo text', (v) => updateTodo(todo.chatId, todo.id, { text: v }))),
-    actionBtn('Delete', '✕', () => void removeTodos(todo.chatId, [todo.id])),
+    actionBtn('Edit', 'edit', () => inlineEdit(text, todo.text, 'Todo text', (v) => updateTodo(todo.chatId, todo.id, { text: v }))),
+    actionBtn('Delete', 'trash', () => void removeTodos(todo.chatId, [todo.id])),
   );
   li.append(cb, body, actions);
   return li;
@@ -392,7 +414,7 @@ function render(): void {
   tabPins.setAttribute('aria-selected', String(ui.view === 'pins'));
   tabTodos.setAttribute('aria-selected', String(ui.view === 'todos'));
   tabSettings.setAttribute('aria-pressed', String(ui.view === 'settings'));
-  search.hidden = ui.view === 'settings';
+  (search.parentElement as HTMLElement).hidden = ui.view === 'settings';
   search.placeholder = ui.view === 'todos' ? 'Search todos' : 'Search pins';
   const q = ui.query.trim().toLowerCase();
   if (ui.view === 'settings') renderSettings();

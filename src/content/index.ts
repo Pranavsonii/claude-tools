@@ -89,7 +89,8 @@ const foldedEntry = (e: Entry) => settings.foldButtons && isFolded(fold, e.info.
 function foldTitle(e: Entry): string {
   const pin = pinFor(e.info);
   if (pin) return pin.title;
-  return e.info.markdown ? titleFromMarkdown(e.info.markdown) : titleFromText(e.info.domText);
+  // The opening sentence says more than a section heading ("This week") would.
+  return titleFromText(e.info.markdown ? markdownToPlain(e.info.markdown) : e.info.domText);
 }
 
 function setFold(next: FoldState): void {
@@ -468,7 +469,7 @@ function openTodoReview(el: Element | null, fromPin?: Pin): void {
   const entry = el ? entryFor(el) : undefined;
   const pin = fromPin ?? (entry ? pinFor(entry.info) : undefined);
   const markdown = entry?.info.markdown ?? (pin?.mode === 'api' ? pin.markdown : undefined) ?? (el ? markdownFromDom(el) : (pin?.markdown ?? ''));
-  const title = pin?.title ?? titleFromMarkdown(markdown);
+  const title = pin?.title ?? titleFromText(markdownToPlain(markdown));
   const chatId = state.chatId;
   const info = entry?.info;
   review.open(extractActions(markdown), title, (items) => {

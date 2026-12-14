@@ -1,4 +1,6 @@
-# Claude Pins — TODO
+# Claude Tools — TODO
+
+(Renamed from Claude Pins on Dec 14, 2026.)
 
 Status key: `[x]` done · `[~]` built, needs live check on claude.ai · `[ ]` not started
 
@@ -9,10 +11,11 @@ when the API shape doesn't match. All selectors / endpoints live in `src/selecto
 ## 0. Setup
 - [x] Git repo (`main` = MVP baseline)
 - [x] Vite + TypeScript project, MV3 manifest, build script (IIFE content scripts, ES module background)
-- [x] Unit tests for the pure logic (parsing, branch path, DOM↔API mapping, titles, jump estimate, pin status, usage) — 29 passing
+- [x] Unit tests for the pure logic (parsing, branch path, DOM↔API mapping, titles, jump estimate, pin status, usage, todo extraction, collapse state) — 40 passing
+- [x] Work directly on `main` (no feature branches)
 
 ## 1. Conversation data layer
-- [~] MAIN-world script wraps `fetch`, forwards conversation JSON to the content script
+- [x] MAIN-world script wraps `fetch`, forwards conversation JSON to the content script (pins and the context gauge work live)
 - [~] Detect stream start / end from the `/completion` request
 - [~] Replay cached conversation when the content script starts late
 - [~] Fallback B: fetch the conversation ourselves (org id from traffic, cookie or `/api/organizations`)
@@ -51,10 +54,11 @@ when the API shape doesn't match. All selectors / endpoints live in `src/selecto
 - Context is an estimate (text only, ~4 chars/token); window is 200k unless the model name says 1M
 
 ## 2e. Settings
-- [~] Gear button in the side panel → toggles for: hover pin button, pinned bar, scrollbar markers, usage & context gauge, toolbar badge
+- [~] Gear button in the side panel → toggles for: pin button, todo button, collapse responses, hover pin button, pinned bar, scrollbar markers, usage & context gauge, toolbar badge
 - [~] Applied live in every claude.ai tab; gauge off = no usage fetches
 
 ## 3. Side panel — Pins tab (per-chat accordions; open chat first and expanded)
+- [x] Pins / Todos tabs + ⚙ replace "This chat" / "All pins" (seen live)
 - [~] Pins for the open chat, in chat order; title + pinned date
 - [~] Click → scroll + 1.5s highlight flash
 - [~] Rename, unpin, copy as Markdown (raw Markdown from API)
@@ -85,10 +89,18 @@ when the API shape doesn't match. All selectors / endpoints live in `src/selecto
 
 ## 5c. Collapse responses (Dec 14)
 - [~] Collapse button in each action row (next to 📌 ☑); collapsed response shows a one-line summary (pin title or first line), orange edge if pinned; click / Enter expands
-- [~] Collapse-all toggle in the gauge pill + Alt+C: questions + summary lines only; newest response stays open
+- [x] Collapse-all toggle in the gauge pill: questions + summary lines only; newest response stays open (works live)
+- [~] Alt+C shortcut for collapse-all
+- [~] ▾ handle at the top-left of each open response (left gutter); sticks below the header / pinned bar while a long response scrolls past; after collapsing, the summary line is kept in view
 - [~] Remembered per chat (`fold:<chatId>`); jumps (pins, todos, bar, markers) expand the target first
 - [~] Setting "Collapse responses"
 - [x] Collapsed responses keep their last-read text, so pin matching doesn't break while they're hidden
+
+## 5d. Look and name (Dec 14)
+- [x] Renamed the extension to Claude Tools (manifest name, toolbar title, side panel)
+- [~] Side panel restyled after claude.ai's sidebar: Pins / Todos switch, borderless rows that tint on hover, hover-only line icons, toggle switches; light + dark
+- [x] Old pin titles no longer show claude.ai's hidden "Claude responded:" label
+- [x] Showcase page at pranavsoni.dev/claude-tools (portfolio/claude-tools), recordings made with `scripts/demo-recorder`
 
 ## 6. Search
 - [~] Instant filter over title + excerpt
@@ -114,6 +126,8 @@ when the API shape doesn't match. All selectors / endpoints live in `src/selecto
 - [ ] Regenerate a pinned response → old pin reports "other branch", no crash
 - [ ] Two claude.ai tabs stay in sync
 - [ ] Collapse-all in a 200-message chat; Alt+C; jump to a pin inside a collapsed response
+- [ ] ▾ handle sits in the gutter on live claude.ai (not over the sidebar) and sticks while scrolling
+- [ ] Clicking an item in the pinned bar's list jumps (fix for the closed shadow root)
 - [ ] ☑ appears next to 📌 in the action row; review card saves; ↗ in Todos jumps to the right response
 
 ## How to load
@@ -138,8 +152,12 @@ Run these in the page console (top frame, default context):
 If something doesn't match, fix the selector / field name in `src/selectors.ts` and rebuild.
 
 ## Known gaps / decisions
-- Selectors and API field names are from memory of claude.ai, not yet confirmed live (see Verification).
+- Conversation + usage endpoints confirmed live; remaining selectors (action row Copy button, lazy loading) still to confirm (see Verification).
+- Collapsing hides a response with an attribute + page stylesheet (no nodes inserted into claude.ai's messages); if the action row is inside the response it hides too — expand from the summary line.
 - "Chat unavailable" is set from a 403/404 on load; it isn't re-checked in the background.
 
 ## Nice-to-have (later)
 - [x] Extension icons (generated by `node scripts/make-icons.mjs` → `public/icons/`)
+- [ ] Export / import pins + todos as JSON (⚙ settings), merge by id
+- [ ] Sync across devices: Google sign-in (chrome.identity) + Drive appDataFolder
+- [ ] Chrome Web Store listing (screenshots, privacy text: local-only, no analytics)

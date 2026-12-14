@@ -30,17 +30,39 @@ const FOLD_ICON = (folded: boolean) => `
 </svg>`;
 
 /**
- * The Copy button that belongs to this response: inside it, or in a container just around it
- * that holds no other response (claude.ai sometimes renders the row as a sibling).
+ * Is this Copy button part of a code block (its header sits next to a <pre>), rather than the
+ * response's own action row? Code blocks have their own Copy button and must be left alone.
+ */
+function inCodeBlock(c: Element, el: Element): boolean {
+  if (c.closest('pre')) return true;
+  const body = DOM.assistantBody.join(',');
+  for (let a = c.parentElement, i = 0; a && i < 3 && a !== el; a = a.parentElement, i++) {
+    if (a.querySelector('pre') && !a.querySelector(body) && !a.matches(body)) return true;
+  }
+  return false;
+}
+
+/**
+ * The Copy button of this response's action row: inside it, or in a container just around it
+ * that holds no other response (claude.ai sometimes renders the row as a sibling). Selectors are
+ * tried most-specific first; among plain "Copy" buttons the last one wins, because the action
+ * row comes after the response text (and any code blocks with their own Copy buttons).
  */
 function copyButtonFor(el: Element, responseSelector: string): HTMLElement | null {
-  const sel = DOM.actionCopyButton.join(',');
   let scope: Element | null = el;
   for (let depth = 0; scope && depth < 4; depth++, scope = scope.parentElement) {
     if (depth > 0 && scope.querySelectorAll(responseSelector).length > 1) break;
-    for (const c of scope.querySelectorAll<HTMLElement>(sel)) {
-      const owner = c.closest(responseSelector);
-      if (owner === el || (!owner && el.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING)) return c;
+    for (const sel of DOM.actionCopyButton) {
+      const owned: HTMLElement[] = [];
+      let following: HTMLElement | null = null;
+      for (const c of scope.querySelectorAll<HTMLElement>(sel)) {
+        if (c.hasAttribute(ATTR) || inCodeBlock(c, el)) continue;
+        const owner = c.closest(responseSelector);
+        if (owner === el) owned.push(c);
+        else if (!owner && !following && el.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING) following = c;
+      }
+      const hit = owned[owned.length - 1] ?? following;
+      if (hit) return hit;
     }
   }
   return null;
@@ -99,6 +121,8 @@ export function syncActionButtons(targets: ActionTarget[] | null, responseSelect
     for (let i = 0; i < 3 && item.parentElement && item.parentElement.children.length < 2; i++) item = item.parentElement;
     const row = item.parentElement;
     if (!row) continue;
+    // Drop buttons left somewhere else for this response (e.g. in a code block's header by an older version).
+    for (const stray of el.querySelectorAll(`[${ATTR}]`)) if (stray.parentElement !== row) stray.remove();
 
     // After the last of the row's own actions (before the timestamp text).
     const ownActions = Array.from(row.children).filter((c) => !c.hasAttribute(ATTR) && (c.matches('button') || c.querySelector('button')));

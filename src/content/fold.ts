@@ -52,6 +52,8 @@ const PAGE_CSS = `
   font-size: 15px; line-height: 1.4; opacity: .75;
 }
 [${ATTR}="pinned"]::before { border-left: 3px solid ${ACCENT}; }
+/* The pin highlight already marks open responses; collapsed ones use the summary's own edge. */
+[${ATTR}][data-claude-pins="pinned"] { box-shadow: none !important; }
 [${ATTR}]:hover::before, [${ATTR}]:focus-visible::before { opacity: 1; border-color: ${ACCENT}; }
 [${ATTR}]:focus-visible { outline: none; }
 `;
