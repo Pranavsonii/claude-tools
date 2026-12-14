@@ -1,5 +1,6 @@
 import { DOM, URLS } from '../selectors';
 import { extractActions } from '../shared/actions';
+import { backupFileName, buildBackup, describeMerge, MAX_BACKUP_BYTES, mergeBackup, parseBackup } from '../shared/backup';
 import { DEFAULT_SETTINGS, getSettings, onSettingsChanged, setSetting, SETTING_LABELS, type Settings } from '../shared/settings';
 import { STATUS_TEXT, type PinStatus } from '../shared/status';
 import {
@@ -385,6 +386,62 @@ function renderTodos(q: string): void {
 
 // ---------- Settings view ----------
 
+// ---------- backup ----------
+
+async function exportBackup(): Promise<void> {
+  const backup = buildBackup(await chrome.storage.local.get(null));
+  const pins = Object.values(backup.pins).reduce((n, l) => n + l.length, 0);
+  const todos = Object.values(backup.todos).reduce((n, l) => n + l.length, 0);
+  if (!pins && !todos) {
+    setStatus('Nothing to export yet: pin an answer or save some todos first.', 'info');
+    return;
+  }
+  const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }));
+  const a = el('a', { href: url, download: backupFileName() });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  setStatus(`Exported ${pins} pin${pins === 1 ? '' : 's'} and ${todos} todo${todos === 1 ? '' : 's'}.`, 'info');
+}
+
+async function importBackup(file: File): Promise<void> {
+  if (file.size > MAX_BACKUP_BYTES) {
+    setStatus("This file is too big to be a Claude Tools backup.");
+    return;
+  }
+  try {
+    const backup = parseBackup(await file.text());
+    const result = mergeBackup(await chrome.storage.local.get(null), backup);
+    if (Object.keys(result.writes).length) await chrome.storage.local.set(result.writes);
+    setStatus(describeMerge(result), 'info', 9000);
+  } catch (e) {
+    setStatus(e instanceof Error ? e.message : "This backup couldn't be imported.");
+  }
+}
+
+function backupRow(): HTMLElement {
+  const file: HTMLInputElement = document.createElement('input');
+  file.type = 'file';
+  file.accept = 'application/json,.json';
+  file.hidden = true;
+  file.addEventListener('change', () => {
+    const f = file.files?.[0];
+    if (f) void importBackup(f);
+    file.value = '';
+  });
+  const exp = el('button', { type: 'button', className: 'btn', textContent: 'Export' });
+  exp.addEventListener('click', () => void exportBackup());
+  const imp = el('button', { type: 'button', className: 'btn', textContent: 'Import' });
+  imp.addEventListener('click', () => file.click());
+  return el(
+    'div',
+    { className: 'backup' },
+    el('span', { className: 'hint', textContent: 'Save all pins and todos to a file, or add them back from one. Importing keeps what is already here.' }),
+    el('div', { className: 'btns' }, exp, imp, file),
+  );
+}
+
 function renderSettings(): void {
   const rows = SETTING_LABELS.map(({ key, label, hint }) => {
     const input = document.createElement('input');
@@ -402,6 +459,8 @@ function renderSettings(): void {
       { className: 'settings' },
       el('h2', { textContent: 'Show on claude.ai' }),
       ...rows,
+      el('h2', { textContent: 'Backup' }),
+      backupRow(),
       el('p', { className: 'about', textContent: 'Pins, todos and settings stay in this browser. Shortcuts can be changed at chrome://extensions/shortcuts.' }),
     ),
   );

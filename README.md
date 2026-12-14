@@ -68,6 +68,7 @@ All your chats in one place, with the chat you have open at the top.
 - Search across every chat. Click a pin from another chat and it opens there, scrolled to the answer.
 - Rename pins, copy an answer as Markdown, and clear finished todos.
 - Turn each on-page piece on or off in settings. <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd> opens the panel.
+- Back up every pin and todo to a JSON file, and import it again in another browser. Importing adds what's missing and keeps what's already there.
 
 <img src="docs/media/side-panel.webp" alt="The side panel: pins grouped by chat, the Todos tab and settings" width="360">
 
@@ -137,6 +138,7 @@ The extension is Manifest V3, written in TypeScript and built with Vite. Its par
 
 **Dec 14, 2026**
 
+- **Export / import:** back up all pins and todos to a file from settings, and merge them back in.
 - **Unpin from the pinned list:** each pin in the pinned bar's list has an × to unpin it.
 - **Renamed to Claude Tools:** one extension for all the claude.ai tools, with a side panel restyled to match Claude.
 - **Fold answers:** fold one answer, or the whole chat down to your questions, with a handle that follows long answers.
