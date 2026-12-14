@@ -69,12 +69,14 @@ const state = {
 };
 
 const overlay = new Overlay({
-  onToggle: (el) => void togglePin(el),
+  onToggle: (el) => guarded('pin this response', () => togglePin(el)),
   onBarJump: (id) => void jumpWithToast(id),
-  onBarUnpin: (id) => {
-    if (!state.chatId) return;
-    void removePin(state.chatId, id).then(() => overlay.toast('Unpinned'));
-  },
+  onBarUnpin: (id) =>
+    guarded('unpin', async () => {
+      if (!state.chatId) return;
+      await removePin(state.chatId, id);
+      overlay.toast('Unpinned');
+    }),
 });
 let settings: Settings = { ...DEFAULT_SETTINGS };
 const track = new MarkerTrack(overlay, (id) => void jumpWithToast(id));
@@ -353,8 +355,8 @@ function renderPinned(): void {
     state.chatId ? state.entries.map((e) => ({ el: e.el, pinned: !!pinFor(e.info), folded: foldedEntry(e) })) : null,
     activeSelector,
     {
-      onPin: settings.actionButton ? (el) => void togglePin(el) : null,
-      onTodos: settings.todoButton ? (el) => openTodoReview(el) : null,
+      onPin: settings.actionButton ? (el) => guarded('pin this response', () => togglePin(el)) : null,
+      onTodos: settings.todoButton ? (el) => guarded('make todos', () => openTodoReview(el)) : null,
       onFold: settings.foldButtons ? (el) => toggleFold(el) : null,
     },
   );
@@ -392,10 +394,44 @@ function chatTitle(): string {
   return document.title.replace(URLS.titleSuffix, '').trim() || 'Untitled chat';
 }
 
+/**
+ * After the extension is reloaded or updated, tabs that were already open keep this old copy
+ * of the script: its buttons still show, but it can no longer save anything.
+ */
+function extensionGone(): boolean {
+  try {
+    return !chrome.runtime?.id;
+  } catch {
+    return true;
+  }
+}
+
+const REFRESH_MSG = 'Claude Tools was updated. Refresh this tab to keep using it.';
+
+/** Run a button's action; say what went wrong instead of failing silently. */
+function guarded(what: string, fn: () => void | Promise<void>): void {
+  if (extensionGone()) {
+    overlay.toast(REFRESH_MSG, 6000);
+    return;
+  }
+  Promise.resolve()
+    .then(fn)
+    .catch((err: unknown) => {
+      console.warn(`[Claude Tools] ${what} failed`, err);
+      overlay.toast(extensionGone() || /context invalidated/i.test(String(err)) ? REFRESH_MSG : `Couldn't ${what}. Try again, or refresh the tab.`, 6000);
+    });
+}
+
 async function togglePin(el: Element): Promise<void> {
-  if (!state.chatId) return;
+  if (!state.chatId) {
+    overlay.toast("Couldn't tell which chat this is yet. Try again in a moment.");
+    return;
+  }
   const entry = entryFor(el);
-  if (!entry) return;
+  if (!entry) {
+    overlay.toast("Couldn't read this response yet. Try again in a moment.");
+    return;
+  }
   const existing = pinFor(entry.info);
   if (existing) {
     await removePin(state.chatId, existing.id);
@@ -966,7 +1002,7 @@ chrome.runtime.onMessage.addListener((msg: ToContent, _sender, sendResponse) => 
     case 'toggle-pin-center': {
       refreshEntries();
       const entry = entryNearestCenter();
-      if (entry) void togglePin(entry.el);
+      if (entry) guarded('pin this response', () => togglePin(entry.el));
       else overlay.toast('No response in view to pin');
       sendResponse(true);
       return false;
