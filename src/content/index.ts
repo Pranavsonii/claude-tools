@@ -12,6 +12,7 @@ import {
   type Conversation,
 } from '../shared/conversation';
 import { getChatPins, PIN_PREFIX, removePin, renameChatInPins, savePin, upsertChat } from '../shared/storage';
+import { DEFAULT_SETTINGS, getSettings, onSettingsChanged, type Settings } from '../shared/settings';
 import { pinStatus, STATUS_TEXT, type PinStatus } from '../shared/status';
 import { JUMP_FAILURE_TEXT, type JumpResult, type Pin, type PinStatusReport, type ToBackground, type ToContent } from '../shared/types';
 import { contextWindowFor, estimateTokens, parseUsage, type UsageWindow } from '../shared/usage';
@@ -58,6 +59,7 @@ const overlay = new Overlay({
   onToggle: (el) => void togglePin(el),
   onBarJump: (id) => void jumpWithToast(id),
 });
+let settings: Settings = { ...DEFAULT_SETTINGS };
 const track = new MarkerTrack(overlay, (id) => void jumpWithToast(id));
 const gauge = new Gauge(overlay);
 
@@ -229,7 +231,7 @@ function markers(status: Record<string, PinStatus>): Marker[] {
 let lastBadge = -1;
 let lastReport = '';
 function report(status: Record<string, PinStatus>): void {
-  const count = state.chatId ? state.pins.length : 0;
+  const count = state.chatId && settings.badge ? state.pins.length : 0;
   if (count !== lastBadge) {
     lastBadge = count;
     chrome.runtime.sendMessage({ type: 'badge', count } satisfies ToBackground).catch(() => undefined);
@@ -252,8 +254,8 @@ function renderPinned(): void {
       const note = st === 'other-branch' || st === 'missing' ? STATUS_TEXT[st] : undefined;
       return { id: p.id, title: p.title, date: formatDate(p.createdAt), note };
     });
-  overlay.setBar(items, state.chatId ? barFrame : null);
-  track.set(state.chatId ? markers(status) : [], scrollerRect);
+  overlay.setBar(settings.pinnedBar ? items : [], state.chatId ? barFrame : null);
+  track.set(state.chatId && settings.scrollMarkers ? markers(status) : [], scrollerRect);
   report(status);
   const hov = overlay.hoveredElement;
   if (hov) {
@@ -483,6 +485,7 @@ function composerRect(): DOMRect | null {
 }
 
 function updateGauge(): void {
+  if (!settings.gauge) return gauge.set({ usage: [] }, null);
   const context =
     state.conv && state.chatId === state.conv.chatId
       ? { used: estimateTokens(state.branch), window: contextWindowFor(state.conv.model) }
@@ -493,6 +496,7 @@ function updateGauge(): void {
 let usageInFlight = false;
 /** Fetch usage limits ourselves (fallback B) unless we have fresh numbers. */
 async function refreshUsage(force = false): Promise<void> {
+  if (!settings.gauge) return; // nothing shows usage: don't fetch it
   if (usageInFlight || (!force && Date.now() - state.usageAt < 60_000)) return;
   usageInFlight = true;
   try {
@@ -667,6 +671,7 @@ document.addEventListener(
     hoverRaf = requestAnimationFrame(() => {
       hoverRaf = 0;
       if (overlay.isOverlayEvent(e)) return;
+      if (!settings.hoverButton) return;
       const target = e.target instanceof Element ? e.target.closest(activeSelector) : null;
       const entry = target ? entryFor(target) : undefined;
       if (entry?.el === overlay.hoveredElement) return;
@@ -709,4 +714,17 @@ chrome.runtime.onMessage.addListener((msg: ToContent, _sender, sendResponse) => 
   return false;
 });
 
-checkUrl();
+// Settings: apply live in every tab.
+function applySettings(next: Settings): void {
+  const gaugeTurnedOn = next.gauge && !settings.gauge;
+  settings = next;
+  if (!settings.hoverButton) overlay.setHover(null, false);
+  renderPinned();
+  updateGauge();
+  if (gaugeTurnedOn) void refreshUsage(true);
+}
+onSettingsChanged(applySettings);
+// Read settings before starting on the chat, so a disabled gauge never fetches usage.
+void getSettings()
+  .then(applySettings, () => undefined)
+  .finally(checkUrl);

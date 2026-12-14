@@ -41,6 +41,8 @@ header {
   flex: 1; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px;
   background: transparent; cursor: pointer;
 }
+.tabs .gear { flex: none; width: 34px; padding: 6px 0; font-size: 15px; }
+.tabs .gear[aria-pressed='true'] { background: var(--card); border-color: var(--accent); }
 .tabs button[aria-selected='true'] { background: var(--card); border-color: var(--accent); font-weight: 600; }
 #search {
   width: 100%; padding: 7px 10px; border-radius: 8px;
@@ -85,6 +87,16 @@ ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: col
   border: 0; background: none; cursor: pointer; padding: 2px 5px; border-radius: 6px; font-size: 13px;
 }
 .actions button:hover { background: var(--hover); }
+.settings { display: flex; flex-direction: column; gap: 6px; }
+.settings h2 { font-size: 12px; font-weight: 600; color: var(--muted); margin: 6px 0 2px; }
+.setting {
+  display: grid; grid-template-columns: 1fr auto; gap: 0 10px; align-items: center;
+  background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 9px 10px; cursor: pointer;
+}
+.setting .name { font-weight: 600; }
+.setting .hint { grid-column: 1; color: var(--muted); font-size: 12px; }
+.setting input { grid-column: 2; grid-row: 1 / span 2; width: 34px; height: 20px; accent-color: var(--accent); cursor: pointer; }
+.settings .about { color: var(--muted); font-size: 12px; margin-top: 8px; }
 .rename-input {
   grid-column: 1; width: 100%; font: inherit; font-weight: 600; padding: 2px 4px;
   border: 1px solid var(--accent); border-radius: 6px; background: var(--bg); color: var(--fg);

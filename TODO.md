@@ -28,21 +28,25 @@ when the API shape doesn't match. All selectors / endpoints live in `src/selecto
 ## 2b. Pinned bar (WhatsApp-style)
 - [x] Bar under the chat header: latest pin first, click → jump, then shows the previous pin
 - [x] Segment indicator on the left + "n of N"; list button opens all pins in this chat
-- [~] Placement on real claude.ai (uses `DOM.chatHeader` to sit below the header)
+- [x] Placement on real claude.ai (below the header, found from layout)
 
 ## 2c. Branch status, markers, badge
-- [~] Pin status computed when the chat loads: ok / on another branch / edited or deleted
-- [~] Shown in the pinned bar, its list, and the side panel (stale pins dimmed)
-- [~] Scrollbar markers: a tick per pin along the chat's scrollbar (unloaded pins placed by estimate); click → jump
-- [~] Toolbar badge: pin count for the chat open in that tab
+- [x] Pin status computed when the chat loads: ok / on another branch / edited or deleted
+- [x] Shown in the pinned bar, its list, and the side panel (stale pins dimmed)
+- [x] Scrollbar markers: a tick per pin along the chat's scrollbar (unloaded pins placed by estimate); click → jump
+- [x] Toolbar badge: pin count for the chat open in that tab
 
 ## 2d. Usage + context gauge
-- [~] Small pill just above the reply box (right edge): context ring + ≈tokens, usage ring + % of the first limit window
-- [~] Hover / focus → card with context ≈used / window and every usage window with reset time
-- [~] Usage from claude.ai's `/api/organizations/{org}/usage` (read when the app loads it; else fetched ourselves at most once a minute, after each reply, and every 5 min while visible)
-- [ ] Confirm the usage endpoint path and fields (`five_hour` / `seven_day` … with `utilization`, `resets_at`) on live claude.ai
-- [ ] Confirm the reply-box detection (`DOM.composer`) places the pill correctly
+- [x] Small pill just above the reply box (right edge): context ring + ≈tokens, usage ring + % of the first limit window
+- [x] Hover / focus → card with context ≈used / window and every usage window with reset time
+- [x] Usage from claude.ai's `/api/organizations/{org}/usage` (read when the app loads it; else fetched ourselves at most once a minute, after each reply, and every 5 min while visible)
+- [x] Confirm the usage endpoint path and fields on live claude.ai
+- [x] Confirm the reply-box detection (`DOM.composer`) places the pill correctly
 - Context is an estimate (text only, ~4 chars/token); window is 200k unless the model name says 1M
+
+## 2e. Settings
+- [~] Gear button in the side panel → toggles for: hover pin button, pinned bar, scrollbar markers, usage & context gauge, toolbar badge
+- [~] Applied live in every claude.ai tab; gauge off = no usage fetches
 
 ## 3. Side panel — "This chat"
 - [~] Pins for the open chat, in chat order; title + pinned date

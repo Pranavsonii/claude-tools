@@ -79,3 +79,11 @@ describe('context + formatting', () => {
     expect([level(10), level(75), level(95)]).toEqual(['ok', 'warn', 'high']);
   });
 });
+
+import { DEFAULT_SETTINGS, normalizeSettings } from '../src/shared/settings';
+describe('normalizeSettings', () => {
+  it('fills defaults and ignores junk', () => {
+    expect(normalizeSettings(undefined)).toEqual(DEFAULT_SETTINGS);
+    expect(normalizeSettings({ gauge: false, badge: 'no', extra: 1 })).toEqual({ ...DEFAULT_SETTINGS, gauge: false });
+  });
+});

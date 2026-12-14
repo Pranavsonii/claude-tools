@@ -1,5 +1,6 @@
 import { URLS } from '../selectors';
 import { CHATS_KEY, getAllPins, getChats, PIN_PREFIX, removePin, updatePin } from '../shared/storage';
+import { DEFAULT_SETTINGS, getSettings, onSettingsChanged, setSetting, SETTING_LABELS, type Settings } from '../shared/settings';
 import { STATUS_TEXT, type PinStatus } from '../shared/status';
 import {
   JUMP_FAILURE_TEXT,
@@ -16,12 +17,14 @@ import { chatIdFromUrl, formatDate } from '../shared/util';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const tabChat = $<HTMLButtonElement>('tab-chat');
 const tabAll = $<HTMLButtonElement>('tab-all');
+const tabSettings = $<HTMLButtonElement>('tab-settings');
 const search = $<HTMLInputElement>('search');
 const list = $<HTMLElement>('list');
 const statusEl = $<HTMLElement>('status');
 
 const ui = {
-  view: 'chat' as 'chat' | 'all',
+  view: 'chat' as 'chat' | 'all' | 'settings',
+  settings: { ...DEFAULT_SETTINGS } as Settings,
   query: '',
   tab: undefined as chrome.tabs.Tab | undefined,
   pins: {} as Record<string, Pin[]>,
@@ -216,12 +219,37 @@ function renderAll(q: string): void {
   );
 }
 
+function renderSettings(): void {
+  const rows = SETTING_LABELS.map(({ key, label, hint }) => {
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = ui.settings[key];
+    input.setAttribute('role', 'switch');
+    input.addEventListener('change', () => void setSetting(key, input.checked));
+    const row = el('label', { className: 'setting' }, el('span', { className: 'name', textContent: label }), input);
+    if (hint) row.append(el('span', { className: 'hint', textContent: hint }));
+    return row;
+  });
+  list.replaceChildren(
+    el(
+      'div',
+      { className: 'settings' },
+      el('h2', { textContent: 'Show on claude.ai' }),
+      ...rows,
+      el('p', { className: 'about', textContent: 'Pins and settings stay in this browser. Shortcuts can be changed at chrome://extensions/shortcuts.' }),
+    ),
+  );
+}
+
 function render(): void {
   if (ui.renaming) return; // don't clobber an open rename field
   tabChat.setAttribute('aria-selected', String(ui.view === 'chat'));
   tabAll.setAttribute('aria-selected', String(ui.view === 'all'));
+  tabSettings.setAttribute('aria-pressed', String(ui.view === 'settings'));
+  search.hidden = ui.view === 'settings';
   const q = ui.query.trim().toLowerCase();
-  if (ui.view === 'chat') renderChat(q);
+  if (ui.view === 'settings') renderSettings();
+  else if (ui.view === 'chat') renderChat(q);
   else renderAll(q);
 }
 
@@ -229,6 +257,19 @@ function render(): void {
 
 tabChat.addEventListener('click', () => ((ui.view = 'chat'), render()));
 tabAll.addEventListener('click', () => ((ui.view = 'all'), render()));
+let lastListView: 'chat' | 'all' = 'chat';
+tabSettings.addEventListener('click', () => {
+  if (ui.view === 'settings') ui.view = lastListView;
+  else {
+    lastListView = ui.view;
+    ui.view = 'settings';
+  }
+  render();
+});
+onSettingsChanged((s) => {
+  ui.settings = s;
+  if (ui.view === 'settings') render();
+});
 search.addEventListener('input', () => ((ui.query = search.value), render()));
 
 chrome.storage.onChanged.addListener((changes, area) => {
@@ -258,4 +299,4 @@ void chrome.windows.getCurrent().then((w) => {
   });
 });
 
-void Promise.all([loadData(), loadTab()]).then(render);
+void Promise.all([loadData(), loadTab(), getSettings().then((s) => (ui.settings = s))]).then(render);
