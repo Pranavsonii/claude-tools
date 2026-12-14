@@ -30,7 +30,7 @@ import { syncActionButtons } from './actionButton';
 import { TodoReview } from './todoReview';
 import { extractActions } from '../shared/actions';
 import { Gauge, MarkerTrack, type Marker } from './extras';
-import { applyFolds, emptyFold, expand, isFolded, loadFold, onFoldedActivate, saveFold, toggleAll, toggleOne, type FoldState } from './fold';
+import { applyFolds, emptyFold, expand, FoldHandles, isFolded, loadFold, onFoldedActivate, saveFold, toggleAll, toggleOne, type FoldState } from './fold';
 import { estimateY, scrollTopFor, type Anchor } from './jumpmath';
 import { cleanDomText, mapDomToApi, textsMatch } from './mapping';
 import { Overlay } from './overlay';
@@ -79,6 +79,7 @@ const review = new TodoReview(overlay);
 
 // ---------- collapsed responses ----------
 
+const handles = new FoldHandles(overlay);
 let fold: FoldState = emptyFold();
 let foldChat: string | null = null;
 
@@ -104,7 +105,7 @@ function toggleFold(el: Element): void {
   const wasFolded = foldedEntry(e);
   setFold(toggleOne(fold, e.info.id, isLatest(e)));
   // Collapsing from the row at the bottom of a long answer: keep the summary line in view.
-  if (!wasFolded && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: 'center' });
+  if (!wasFolded && el.getBoundingClientRect().top < foldTopLimit()) el.scrollIntoView({ block: 'center' });
 }
 
 function toggleFoldAll(): void {
@@ -337,6 +338,11 @@ function renderPinned(): void {
   ) {
     overlay.requestLayout();
   }
+  handles.set(
+    settings.foldButtons && state.chatId ? state.entries.filter((e) => !foldedEntry(e)).map((e) => e.el) : [],
+    (el) => toggleFold(el),
+    foldTopLimit,
+  );
   overlay.setPinned(state.entries.filter((e) => pinFor(e.info)).map((e) => e.el));
   syncActionButtons(
     state.chatId ? state.entries.map((e) => ({ el: e.el, pinned: !!pinFor(e.info), folded: foldedEntry(e) })) : null,
@@ -363,6 +369,13 @@ function renderPinned(): void {
     const entry = state.entries.find((e) => e.el === hov);
     overlay.setHover(entry ? hov : null, entry ? !!pinFor(entry.info) : false);
   }
+}
+
+/** Handles stay below the chat header and the pinned bar. */
+function foldTopLimit(): number {
+  const f = state.chatId ? barFrame() : null;
+  if (!f) return scrollerRect()?.top ?? 0;
+  return settings.pinnedBar && state.pins.length ? f.top + 48 : f.top;
 }
 
 const entryFor = (el: Element) => state.entries.find((e) => e.el === el);

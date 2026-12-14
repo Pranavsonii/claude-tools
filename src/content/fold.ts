@@ -2,7 +2,7 @@
 // Collapsing is an attribute + a page stylesheet — no nodes are added inside claude.ai's
 // messages, so React re-renders can't break it; the attribute is re-applied after each one.
 
-import { ACCENT } from './overlay';
+import { ACCENT, type Overlay } from './overlay';
 
 export const FOLD_PREFIX = 'fold:';
 const ATTR = 'data-claude-pins-fold';
@@ -126,6 +126,85 @@ export function onFoldedActivate(handler: (el: Element) => void): void {
     },
     true,
   );
+}
+
+const HANDLE_CSS = `
+.fhandle {
+  position: fixed; width: 24px; height: 24px; display: none; align-items: center; justify-content: center;
+  padding: 0; border: 1px solid transparent; border-radius: 7px; background: var(--bg); color: var(--muted);
+  cursor: pointer; pointer-events: auto; opacity: .55; transition: opacity .12s ease;
+}
+.fhandle.show { display: flex; }
+.fhandle:hover, .fhandle:focus-visible { opacity: 1; color: ${ACCENT}; border-color: var(--border); outline: none; }
+`;
+
+const HANDLE_ICON = `<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor"
+  stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>`;
+
+/**
+ * A ▾ handle at the top-left of each open response, in the left gutter. It sticks to the top
+ * of the visible area while a long response scrolls past, so you can collapse from anywhere.
+ */
+export class FoldHandles {
+  private pool: HTMLButtonElement[] = [];
+  private els: Element[] = [];
+  private onClick: (el: Element) => void = () => undefined;
+  private topLimit: () => number = () => 0;
+
+  constructor(private overlay: Overlay) {
+    overlay.mount(HANDLE_CSS);
+    overlay.onLayout(() => this.layout());
+  }
+
+  /** `els`: open responses that can be collapsed. `topLimit`: y below the header / pinned bar. */
+  set(els: Element[], onClick: (el: Element) => void, topLimit: () => number): void {
+    this.els = els;
+    this.onClick = onClick;
+    this.topLimit = topLimit;
+    this.overlay.requestLayout();
+  }
+
+  private button(i: number): HTMLButtonElement {
+    let b = this.pool[i];
+    if (!b) {
+      b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'fhandle';
+      b.innerHTML = HANDLE_ICON;
+      b.title = 'Collapse response';
+      b.setAttribute('aria-label', 'Collapse response');
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const owner = this.owner.get(b!);
+        if (owner) this.onClick(owner);
+      });
+      this.overlay.mount('', b);
+      this.pool[i] = b;
+    }
+    return b;
+  }
+
+  private owner = new WeakMap<Element, Element>();
+
+  private layout(): void {
+    const minTop = this.topLimit();
+    let n = 0;
+    for (const el of this.els) {
+      const r = el.getBoundingClientRect();
+      if (!r.height || r.bottom < minTop + 32 || r.top > innerHeight - 40) continue;
+      const left = r.left - 32;
+      if (left < 0) continue;
+      const b = this.button(n++);
+      this.owner.set(b, el);
+      // Sticky: follows the top of the response, but stays on screen until its end scrolls by.
+      const top = Math.min(Math.max(r.top + 2, minTop + 4), r.bottom - 28);
+      b.style.top = `${top}px`;
+      b.style.left = `${left}px`;
+      b.classList.add('show');
+      if (n >= 12) break;
+    }
+    for (let i = n; i < this.pool.length; i++) this.pool[i].classList.remove('show');
+  }
 }
 
 export async function loadFold(chatId: string): Promise<FoldState> {

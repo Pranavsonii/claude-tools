@@ -296,9 +296,11 @@ export class Overlay {
 
   /** Add another component (with its own CSS) to the shared shadow root and theme. */
   mount(css: string, ...els: HTMLElement[]): void {
-    const style = document.createElement('style');
-    style.textContent = css;
-    this.root.append(style);
+    if (css) {
+      const style = document.createElement('style');
+      style.textContent = css;
+      this.root.append(style);
+    }
     this.layer.append(...els);
   }
 
