@@ -1,0 +1,100 @@
+# Claude Pins — TODO
+
+Status key: `[x]` done · `[~]` built, needs live check on claude.ai · `[ ]` not started
+
+Approach: read claude.ai's own conversation JSON by intercepting `fetch` in the page (A),
+fetch it ourselves only when that misses (B), and fall back to DOM-only (text hash + index)
+when the API shape doesn't match. All selectors / endpoints live in `src/selectors.ts`.
+
+## 0. Setup
+- [x] Vite + TypeScript project, MV3 manifest, build script (IIFE content scripts, ES module background)
+- [x] Unit tests for the pure logic (parsing, branch path, DOM↔API mapping, titles) — 14 passing
+
+## 1. Conversation data layer
+- [~] MAIN-world script wraps `fetch`, forwards conversation JSON to the content script
+- [~] Detect stream start / end from the `/completion` request
+- [~] Replay cached conversation when the content script starts late
+- [~] Fallback B: fetch the conversation ourselves (org id from traffic, cookie or `/api/organizations`)
+- [~] Validate response shape; drop to DOM-only mode if it doesn't match
+- [~] Mark chat "unavailable" on 403/404
+
+## 2. Pin button on responses
+- [~] One floating 📌 button (shadow root) over the hovered assistant response
+- [~] Filled badge + left accent stays on pinned responses
+- [~] No button on a response that is still streaming
+- [~] Follow SPA navigation between chats
+
+## 2b. Pinned bar (WhatsApp-style)
+- [x] Bar under the chat header: latest pin first, click → jump, then shows the previous pin
+- [x] Segment indicator on the left + "n of N"; list button opens all pins in this chat
+- [~] Placement on real claude.ai (uses `DOM.chatHeader` to sit below the header)
+
+## 3. Side panel — "This chat"
+- [~] Pins for the open chat, in chat order; title + pinned date
+- [~] Click → scroll + 1.5s highlight flash
+- [~] Rename, unpin, copy as Markdown (raw Markdown from API)
+
+## 4. Reliable jump
+- [~] Map pins to DOM by message UUID, fall back to text hash
+- [~] Scroll up step by step to load older messages; 10s timeout message
+- [~] "On another branch" vs "not found" when a pin isn't on the shown branch
+
+## 5. Side panel — "All pins"
+- [~] Grouped by chat title, "chat unavailable" label
+- [~] Click pin from another chat → open chat, auto-jump once loaded
+
+## 6. Search
+- [~] Instant filter over title + excerpt
+
+## 7. Keyboard shortcuts
+- [~] Alt+P pin/unpin nearest viewport centre
+- [~] Alt+↑ / Alt+↓ previous / next pin
+- [~] Alt+Shift+P open / close side panel
+
+## 8. Storage & sync
+- [~] `chrome.storage.local`, one key per chat + chat metadata key
+- [~] Live updates across tabs and side panel (`storage.onChanged`)
+
+## 9. Styling
+- [~] Light + dark mode (page overlay and side panel)
+
+## Verification (needs you signed in to claude.ai)
+- [ ] Recon: confirm conversation endpoint + fields (`chat_messages`, `uuid`, `parent_message_uuid`, `index`, `current_leaf_message_uuid`, `content[]`)
+- [ ] Recon: confirm assistant message selector (`div[data-is-streaming]`) and whether old messages lazy-load
+- [ ] Pin/unpin on a 200+ message chat
+- [ ] Jump to a pin at the top of a 200+ message chat within 10s
+- [ ] Pins survive a browser restart
+- [ ] Regenerate a pinned response → old pin reports "other branch", no crash
+- [ ] Two claude.ai tabs stay in sync
+
+## How to load
+1. `npm run build`
+2. chrome://extensions → Developer mode → Load unpacked → select `dist/`
+3. Open a chat on claude.ai, click the toolbar icon for the side panel
+4. Shortcuts can be changed at chrome://extensions/shortcuts (Chrome may skip one if it clashes)
+
+## Self-test: quick checks in DevTools (on a claude.ai chat)
+Run these in the page console (top frame, default context):
+1. Conversation API, in the Network tab: filter `chat_conversations` and open the GET for the chat.
+   Check the response has `name`, `current_leaf_message_uuid`, and `chat_messages[]` with
+   `uuid`, `parent_message_uuid`, `index`, `sender`, `content[]` (blocks with `type: "text"`).
+2. Response selector: `document.querySelectorAll('div[data-is-streaming]').length` should equal
+   the number of Claude responses on screen (not counting your messages).
+3. Lazy loading: in a 200+ message chat, scroll to the top and see whether the count in step 2
+   grows as you scroll (lazy) or is already the full count (all rendered).
+4. Stream end: send a message; in the Network tab, the `/completion` request should stream and
+   finish, and `data-is-streaming` should flip from `"true"` to `"false"`.
+5. Account ID: `document.cookie.includes('lastActiveOrg')` (used only by the fallback fetch).
+
+If something doesn't match, fix the selector / field name in `src/selectors.ts` and rebuild.
+
+## Known gaps / decisions
+- Selectors and API field names are from memory of claude.ai, not yet confirmed live (see Verification).
+- Jump scrolls upward in steps; it doesn't yet use the API index to jump proportionally.
+- "Chat unavailable" is set from a 403/404 on load; it isn't re-checked in the background.
+- Branch status only shows after you try to jump to a pin.
+
+## Nice-to-have (later)
+- [ ] Pin markers on the scrollbar
+- [ ] Pin-count badge on the toolbar icon
+- [x] Extension icons (generated by `node scripts/make-icons.mjs` → `public/icons/`)

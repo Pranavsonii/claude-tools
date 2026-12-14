@@ -1,0 +1,504 @@
+// Isolated-world content script: owns per-tab state, maps API messages to DOM responses,
+// draws the pin UI, and performs jumps.
+
+import { DOM, URLS } from '../selectors';
+import { FROM_CONTENT, FROM_MAIN, type MainEvent } from '../shared/bridge';
+import {
+  branchPath,
+  fetchConversation,
+  parseConversation,
+  type ApiMessage,
+  type Conversation,
+} from '../shared/conversation';
+import { getChatPins, PIN_PREFIX, removePin, renameChatInPins, savePin, upsertChat } from '../shared/storage';
+import { JUMP_FAILURE_TEXT, type JumpResult, type Pin, type ToBackground, type ToContent } from '../shared/types';
+import { chatIdFromPath, excerptOf, formatDate, markdownToPlain, sleep, textHash, titleFromMarkdown, titleFromText } from '../shared/util';
+import { mapDomToApi } from './mapping';
+import { Overlay } from './overlay';
+
+interface MsgInfo {
+  /** Message UUID when mapped to the API, else "dom:<hash>". */
+  id: string;
+  mode: 'api' | 'dom';
+  /** API index, or position among rendered responses. */
+  index: number;
+  domHash: string;
+  domText: string;
+  markdown?: string;
+}
+
+interface Entry {
+  el: Element;
+  info: MsgInfo;
+}
+
+const state = {
+  chatId: null as string | null,
+  orgId: undefined as string | undefined,
+  conv: null as Conversation | null,
+  branch: [] as ApiMessage[],
+  /** pending: waiting for API data; api: have it; dom: gave up on the API for this chat. */
+  mode: 'pending' as 'pending' | 'api' | 'dom',
+  pins: [] as Pin[],
+  entries: [] as Entry[],
+  streaming: false,
+  convVersion: 0,
+};
+
+const overlay = new Overlay({
+  onToggle: (el) => void togglePin(el),
+  onBarJump: (id) => void jumpWithToast(id),
+});
+
+// ---------- DOM helpers ----------
+
+let activeSelector = DOM.assistantMessage[0];
+
+function assistantEls(): Element[] {
+  for (const sel of DOM.assistantMessage) {
+    const els = Array.from(document.querySelectorAll(sel));
+    if (els.length) {
+      activeSelector = sel;
+      // Drop nested matches so one response counts once.
+      return els.filter((el) => !els.some((other) => other !== el && other.contains(el)));
+    }
+  }
+  return [];
+}
+
+const isStreamingEl = (el: Element) => el.getAttribute(DOM.streamingAttr) === 'true';
+
+function domTextOf(el: Element): string {
+  for (const sel of DOM.assistantBody) {
+    const body = el.matches(sel) ? el : el.querySelector(sel);
+    if (body) return (body as HTMLElement).innerText ?? body.textContent ?? '';
+  }
+  return (el as HTMLElement).innerText ?? el.textContent ?? '';
+}
+
+function scrollerFor(el: Element): Element {
+  let cur = el.parentElement;
+  while (cur && cur !== document.body) {
+    const oy = getComputedStyle(cur).overflowY;
+    if ((oy === 'auto' || oy === 'scroll') && cur.scrollHeight > cur.clientHeight + 4) return cur;
+    cur = cur.parentElement;
+  }
+  return document.scrollingElement ?? document.documentElement;
+}
+
+// ---------- mapping ----------
+
+function refreshEntries(): void {
+  const els = assistantEls().filter((el) => !isStreamingEl(el));
+  // While a response streams, the newest one may not carry the attribute yet: hold it back.
+  if (state.streaming && els.length && !document.querySelector(`[${DOM.streamingAttr}]`)) els.pop();
+
+  const domTexts = els.map(domTextOf);
+  const apiMsgs = state.conv ? state.branch.filter((m) => m.sender === 'assistant') : [];
+  const mapping = apiMsgs.length ? mapDomToApi(domTexts, apiMsgs.map((m) => m.text)) : els.map(() => null);
+
+  state.entries = els.map((el, i) => {
+    const domText = domTexts[i];
+    const domHash = textHash(domText);
+    const j = mapping[i];
+    const msg = j !== null ? apiMsgs[j] : undefined;
+    const info: MsgInfo = msg
+      ? { id: msg.uuid, mode: 'api', index: msg.index, domHash, domText, markdown: msg.text }
+      : { id: `dom:${domHash}`, mode: 'dom', index: i, domHash, domText };
+    return { el, info };
+  });
+  renderPinned();
+}
+
+/** Where the chat column is, for the pinned bar: below the chat header, centred on the messages. */
+let scroller: Element | null = null;
+/**
+ * Bottom edge of whatever is pinned over the top of the chat (claude.ai's title / Share row).
+ * Found from layout rather than a selector: probe a few points just inside the top of the
+ * chat area and take the bottom of any sticky / fixed / absolute, wide, short ancestor.
+ */
+function headerBottom(r: DOMRect): number {
+  let top = Math.max(r.top, 0);
+  const isHeaderLike = (el: Element): DOMRect | null => {
+    const pos = getComputedStyle(el).position;
+    if (pos !== 'sticky' && pos !== 'fixed' && pos !== 'absolute') return null;
+    const hr = el.getBoundingClientRect();
+    if (hr.height < 20 || hr.height > 160 || hr.width < r.width * 0.5) return null;
+    return hr;
+  };
+  for (let pass = 0; pass < 3; pass++) {
+    const before = top;
+    for (const x of [r.left + r.width / 2, r.left + 48, r.right - 64]) {
+      for (const hit of document.elementsFromPoint(x, top + 4)) {
+        if (hit.id === 'claude-pins-overlay') continue;
+        for (let a: Element | null = hit; a && a !== document.documentElement; a = a.parentElement) {
+          const hr = isHeaderLike(a);
+          if (hr && hr.top <= top + 8 && hr.bottom > top) {
+            top = hr.bottom;
+            break;
+          }
+        }
+      }
+    }
+    // Selector hint as a second source (cheap, and right if claude.ai uses <header>).
+    for (const h of document.querySelectorAll(DOM.chatHeader)) {
+      const hr = h.getBoundingClientRect();
+      if (hr.height && hr.height < 160 && hr.top <= top + 8 && hr.bottom > top && hr.right > r.left && hr.left < r.right) top = hr.bottom;
+    }
+    if (top === before) break; // stacked bars: repeat until nothing new sits at the edge
+  }
+  return top;
+}
+
+let headerCache = { at: 0, key: '', top: 0 };
+function barFrame(): { top: number; left: number; width: number } | null {
+  if (!scroller?.isConnected) {
+    const first = state.entries[0]?.el ?? assistantEls()[0];
+    if (!first) return null;
+    scroller = scrollerFor(first);
+  }
+  const whole = scroller === document.scrollingElement || scroller === document.documentElement;
+  const r = whole ? new DOMRect(0, 0, innerWidth, innerHeight) : scroller.getBoundingClientRect();
+  if (!r.width) return null;
+  // Layout probing is cheap but not free: reuse it while the chat area hasn't moved.
+  const key = `${r.top}|${r.left}|${r.width}`;
+  if (key !== headerCache.key || Date.now() - headerCache.at > 1000) {
+    headerCache = { at: Date.now(), key, top: headerBottom(r) };
+  }
+  const width = Math.max(240, Math.min(r.width - 32, 880));
+  return { top: headerCache.top + 8, left: r.left + (r.width - width) / 2, width };
+}
+
+function pinFor(info: MsgInfo): Pin | undefined {
+  return state.pins.find((p) => p.id === info.id) ?? state.pins.find((p) => p.textHash === info.domHash);
+}
+
+function renderPinned(): void {
+  overlay.setPinned(state.entries.filter((e) => pinFor(e.info)).map((e) => e.el));
+  const items = [...state.pins]
+    .sort((a, b) => b.messageIndex - a.messageIndex)
+    .map((p) => ({ id: p.id, title: p.title, date: formatDate(p.createdAt) }));
+  overlay.setBar(items, state.chatId ? barFrame : null);
+  const hov = overlay.hoveredElement;
+  if (hov) {
+    const entry = state.entries.find((e) => e.el === hov);
+    overlay.setHover(entry ? hov : null, entry ? !!pinFor(entry.info) : false);
+  }
+}
+
+const entryFor = (el: Element) => state.entries.find((e) => e.el === el);
+
+// ---------- pin / unpin ----------
+
+function chatTitle(): string {
+  if (state.conv?.name && state.conv.name !== 'Untitled chat') return state.conv.name;
+  return document.title.replace(URLS.titleSuffix, '').trim() || 'Untitled chat';
+}
+
+async function togglePin(el: Element): Promise<void> {
+  if (!state.chatId) return;
+  const entry = entryFor(el);
+  if (!entry) return;
+  const existing = pinFor(entry.info);
+  if (existing) {
+    await removePin(state.chatId, existing.id);
+    overlay.toast('Unpinned');
+    return;
+  }
+
+  const { info } = entry;
+  const markdown = info.markdown ?? info.domText;
+  const domHeading = el.querySelector(DOM.headings)?.textContent?.trim();
+  const title = info.markdown ? titleFromMarkdown(info.markdown) : domHeading ? titleFromText(domHeading) : titleFromText(info.domText);
+
+  const pin: Pin = {
+    id: info.id,
+    chatId: state.chatId,
+    orgId: state.orgId,
+    chatTitle: chatTitle(),
+    messageIndex: info.index,
+    textHash: info.domHash,
+    title,
+    excerpt: excerptOf(info.markdown ? markdownToPlain(info.markdown) : info.domText),
+    markdown,
+    mode: info.mode,
+    createdAt: Date.now(),
+  };
+  await upsertChat({ chatId: state.chatId, title: pin.chatTitle, orgId: state.orgId, unavailable: false });
+  await savePin(pin);
+  overlay.toast('Pinned');
+}
+
+function entryNearestCenter(): Entry | undefined {
+  const mid = innerHeight / 2;
+  let best: Entry | undefined;
+  let bestDist = Infinity;
+  for (const e of state.entries) {
+    const r = e.el.getBoundingClientRect();
+    if (r.bottom < 0 || r.top > innerHeight) continue;
+    const dist = r.top <= mid && r.bottom >= mid ? 0 : Math.min(Math.abs(r.top - mid), Math.abs(r.bottom - mid));
+    if (dist < bestDist) [best, bestDist] = [e, dist];
+  }
+  return best;
+}
+
+// ---------- jump ----------
+
+let jumpToken = 0;
+
+function findPinned(pin: Pin): Element | undefined {
+  return (state.entries.find((e) => e.info.id === pin.id) ?? state.entries.find((e) => e.info.domHash === pin.textHash))?.el;
+}
+
+function land(el: Element): JumpResult {
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  setTimeout(() => overlay.flash(el), 350);
+  return { ok: true };
+}
+
+async function jump(pinId: string): Promise<JumpResult> {
+  const token = ++jumpToken;
+  if (!state.chatId) return { ok: false, reason: 'no-chat' };
+  const pin = state.pins.find((p) => p.id === pinId) ?? (await getChatPins(state.chatId)).find((p) => p.id === pinId);
+  if (!pin) return { ok: false, reason: 'not-found' };
+
+  refreshEntries();
+  const direct = findPinned(pin);
+  if (direct) return land(direct);
+
+  // With API data we can tell "deleted" and "other branch" apart without scrolling.
+  if (state.conv && pin.mode === 'api') {
+    const msg = state.conv.byUuid.get(pin.id);
+    if (!msg) return { ok: false, reason: 'not-found' };
+    if (!state.branch.some((m) => m.uuid === pin.id)) return { ok: false, reason: 'other-branch' };
+  }
+
+  // Not rendered yet: scroll up step by step so older messages load, until found or 10s.
+  const deadline = Date.now() + 10_000;
+  const first = state.entries[0]?.el ?? assistantEls()[0];
+  if (!first) return { ok: false, reason: 'not-found' };
+  const scroller = scrollerFor(first);
+  let stuckSince = 0;
+  while (Date.now() < deadline) {
+    if (token !== jumpToken) return { ok: false, reason: 'timeout' }; // superseded by a newer jump
+    const before = scroller.scrollTop;
+    scroller.scrollTop = Math.max(0, before - scroller.clientHeight * 0.9);
+    await sleep(300);
+    refreshEntries();
+    const el = findPinned(pin);
+    if (el) return land(el);
+    if (scroller.scrollTop === 0 && before === 0) {
+      // At the top: give lazy loading a moment, then stop if nothing new appears.
+      stuckSince ||= Date.now();
+      if (Date.now() - stuckSince > 2000) return { ok: false, reason: 'not-found' };
+    } else {
+      stuckSince = 0;
+    }
+  }
+  return { ok: false, reason: 'timeout' };
+}
+
+async function jumpWithToast(pinId: string): Promise<JumpResult> {
+  const res = await jump(pinId);
+  if (!res.ok) overlay.toast(JUMP_FAILURE_TEXT[res.reason], 5000);
+  return res;
+}
+
+async function stepPin(dir: 1 | -1): Promise<void> {
+  if (!state.pins.length) return overlay.toast('No pins in this chat');
+  const cur = entryNearestCenter()?.info.index ?? (dir === 1 ? -Infinity : Infinity);
+  const sorted = [...state.pins].sort((a, b) => a.messageIndex - b.messageIndex);
+  const target = dir === 1 ? sorted.find((p) => p.messageIndex > cur) : [...sorted].reverse().find((p) => p.messageIndex < cur);
+  if (!target) return overlay.toast(dir === 1 ? 'No later pins' : 'No earlier pins');
+  await jumpWithToast(target.id);
+}
+
+// ---------- conversation data ----------
+
+function setConversation(conv: Conversation): void {
+  state.conv = conv;
+  state.branch = branchPath(conv);
+  state.mode = 'api';
+  state.orgId = conv.orgId ?? state.orgId;
+  state.convVersion++;
+  void upsertChat({ chatId: conv.chatId, title: conv.name, orgId: state.orgId, unavailable: false }).catch(() => undefined);
+  if (state.pins.length) void renameChatInPins(conv.chatId, conv.name).catch(() => undefined);
+  refreshEntries();
+}
+
+async function fallbackFetch(chatId: string): Promise<void> {
+  const out = await fetchConversation(chatId, state.orgId);
+  if (state.chatId !== chatId) return;
+  if (out.kind === 'ok') setConversation(out.conv);
+  else if (out.kind === 'unavailable') {
+    await upsertChat({ chatId, unavailable: true });
+    state.mode = 'dom';
+  } else if (state.mode === 'pending') {
+    state.mode = 'dom';
+    refreshEntries();
+  }
+}
+
+let streamEndTimer = 0;
+
+window.addEventListener('message', (e: MessageEvent<MainEvent>) => {
+  if (e.source !== window || e.data?.source !== FROM_MAIN) return;
+  const ev = e.data;
+  switch (ev.type) {
+    case 'org':
+      state.orgId = ev.orgId;
+      break;
+    case 'conversation': {
+      if (ev.status === 404 || ev.status === 403) {
+        void upsertChat({ chatId: ev.chatId, unavailable: true });
+        break;
+      }
+      if (ev.chatId !== state.chatId) break;
+      const conv = parseConversation(ev.data, ev.chatId, ev.orgId);
+      if (conv) setConversation(conv);
+      else if (state.mode === 'pending') state.mode = 'dom';
+      break;
+    }
+    case 'stream-start':
+      if (ev.chatId === state.chatId) {
+        state.streaming = true;
+        refreshEntries();
+      }
+      break;
+    case 'stream-end':
+      if (ev.chatId !== state.chatId) break;
+      state.streaming = false;
+      // The app may refetch the conversation itself; if not, fetch it ourselves (fallback B).
+      {
+        const version = state.convVersion;
+        const chatId = ev.chatId;
+        clearTimeout(streamEndTimer);
+        streamEndTimer = window.setTimeout(() => {
+          if (state.chatId === chatId && state.convVersion === version) void fallbackFetch(chatId);
+        }, 1500);
+      }
+      refreshEntries();
+      break;
+  }
+});
+
+// ---------- chat lifecycle ----------
+
+let dataTimer = 0;
+
+async function onChatChange(chatId: string | null): Promise<void> {
+  state.chatId = chatId;
+  state.conv = null;
+  state.branch = [];
+  state.mode = 'pending';
+  state.streaming = false;
+  state.entries = [];
+  state.pins = [];
+  scroller = null;
+  overlay.setPinned([]);
+  overlay.setBar([], null);
+  overlay.setHover(null, false);
+  clearTimeout(dataTimer);
+  if (!chatId) return;
+
+  state.pins = await getChatPins(chatId);
+  if (state.chatId !== chatId) return;
+  renderPinned();
+  window.postMessage({ source: FROM_CONTENT, type: 'replay', chatId }, location.origin);
+  dataTimer = window.setTimeout(() => {
+    if (state.chatId === chatId && state.mode === 'pending') void fallbackFetch(chatId);
+  }, 2500);
+
+  void runPendingJump(chatId);
+}
+
+/** After "open chat from All pins", the background holds the pin to jump to. */
+async function runPendingJump(chatId: string): Promise<void> {
+  let pinId: string | null = null;
+  try {
+    pinId = await chrome.runtime.sendMessage<ToBackground, string | null>({ type: 'consume-pending-jump', chatId });
+  } catch {
+    return;
+  }
+  if (!pinId) return;
+  // Wait for API data (or the DOM-only decision) and for responses to render.
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline && state.chatId === chatId && (state.mode === 'pending' || !assistantEls().length)) {
+    await sleep(250);
+  }
+  if (state.chatId !== chatId) return;
+  await sleep(300);
+  await jumpWithToast(pinId);
+}
+
+// SPA navigation: claude.ai changes the URL without a reload.
+let lastPath = '';
+function checkUrl(): void {
+  if (location.pathname === lastPath) return;
+  lastPath = location.pathname;
+  const id = chatIdFromPath(location.pathname);
+  if (id !== state.chatId) void onChatChange(id);
+}
+setInterval(checkUrl, 500);
+window.addEventListener('popstate', checkUrl);
+
+// New / re-rendered messages.
+let mutTimer = 0;
+new MutationObserver((records) => {
+  if (records.every((r) => (r.target as Element).id === 'claude-pins-overlay')) return;
+  clearTimeout(mutTimer);
+  mutTimer = window.setTimeout(() => {
+    overlay.ensureAttached();
+    if (state.chatId) refreshEntries();
+  }, 200);
+}).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: [DOM.streamingAttr] });
+
+// Hover → show the pin button.
+let hoverRaf = 0;
+document.addEventListener(
+  'mousemove',
+  (e) => {
+    if (hoverRaf) return;
+    hoverRaf = requestAnimationFrame(() => {
+      hoverRaf = 0;
+      if (overlay.isOverlayEvent(e)) return;
+      const target = e.target instanceof Element ? e.target.closest(activeSelector) : null;
+      const entry = target ? entryFor(target) : undefined;
+      if (entry?.el === overlay.hoveredElement) return;
+      overlay.setHover(entry ? entry.el : null, entry ? !!pinFor(entry.info) : false);
+    });
+  },
+  { passive: true },
+);
+
+// Pins changed (this tab, another tab, or the side panel).
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !state.chatId) return;
+  const change = changes[PIN_PREFIX + state.chatId];
+  if (!change) return;
+  state.pins = (change.newValue as Pin[] | undefined) ?? [];
+  renderPinned();
+});
+
+// Commands from the side panel / background.
+chrome.runtime.onMessage.addListener((msg: ToContent, _sender, sendResponse) => {
+  switch (msg.type) {
+    case 'jump':
+      void jumpWithToast(msg.pinId).then(sendResponse);
+      return true;
+    case 'toggle-pin-center': {
+      refreshEntries();
+      const entry = entryNearestCenter();
+      if (entry) void togglePin(entry.el);
+      else overlay.toast('No response in view to pin');
+      sendResponse(true);
+      return false;
+    }
+    case 'step-pin':
+      void stepPin(msg.dir).then(() => sendResponse(true));
+      return true;
+  }
+  return false;
+});
+
+checkUrl();

@@ -1,0 +1,57 @@
+export type PinMode = 'api' | 'dom';
+
+export interface Pin {
+  /** Message UUID (api mode) or "dom:<hash>" (DOM-only mode). */
+  id: string;
+  chatId: string;
+  orgId?: string;
+  chatTitle: string;
+  /** api: the message's `index` in the conversation; dom: position among assistant responses. */
+  messageIndex: number;
+  /** Hash of the first 300 chars of the rendered text — matches pins when the UUID can't be used. */
+  textHash: string;
+  title: string;
+  customTitle?: boolean;
+  /** First 500 chars of plain text. */
+  excerpt: string;
+  /** Full response as Markdown (raw from the API, or rendered text in DOM mode). */
+  markdown?: string;
+  mode: PinMode;
+  createdAt: number;
+}
+
+export interface ChatMeta {
+  chatId: string;
+  title: string;
+  orgId?: string;
+  unavailable?: boolean;
+  updatedAt: number;
+}
+
+export type JumpFailure = 'not-found' | 'other-branch' | 'timeout' | 'no-chat';
+export type JumpResult = { ok: true } | { ok: false; reason: JumpFailure };
+
+/** Messages sent to the content script. */
+export type ToContent =
+  | { type: 'jump'; pinId: string }
+  | { type: 'toggle-pin-center' }
+  | { type: 'step-pin'; dir: 1 | -1 };
+
+/** Messages sent to the background service worker. */
+export type ToBackground = { type: 'consume-pending-jump'; chatId: string };
+
+/** Messages the background sends to the side panel over its port. */
+export type ToPanel = { type: 'close' };
+
+export interface PendingJump {
+  chatId: string;
+  pinId: string;
+  ts: number;
+}
+
+export const JUMP_FAILURE_TEXT: Record<JumpFailure, string> = {
+  'not-found': "Couldn't find this message (it may have been edited or deleted)",
+  'other-branch': 'This response is on a different branch of the chat (it was regenerated or edited)',
+  timeout: "Couldn't find this message (it may have been edited or deleted)",
+  'no-chat': 'Open the chat on claude.ai first',
+};
