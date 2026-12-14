@@ -197,6 +197,7 @@ export class Overlay {
     this.barMain.addEventListener('click', () => {
       const item = this.barItems[this.barActive];
       if (!item) return;
+      this.togglePop(false);
       this.cb.onBarJump(item.id);
       this.barActive = (this.barActive + 1) % this.barItems.length;
       this.renderBar();
@@ -206,8 +207,11 @@ export class Overlay {
       'pointerdown',
       (e) => {
         if (!this.pop.classList.contains('show')) return;
-        const path = e.composedPath();
-        if (!path.includes(this.pop) && !path.includes(this.barList)) this.togglePop(false);
+        // The shadow root is closed, so from out here every click inside the overlay is seen
+        // only as a click on the host: anything on the host counts as inside (list button and
+        // list items handle their own clicks).
+        if (e.composedPath().includes(this.host)) return;
+        this.togglePop(false);
       },
       true,
     );
