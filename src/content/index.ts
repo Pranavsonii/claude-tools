@@ -71,6 +71,10 @@ const state = {
 const overlay = new Overlay({
   onToggle: (el) => void togglePin(el),
   onBarJump: (id) => void jumpWithToast(id),
+  onBarUnpin: (id) => {
+    if (!state.chatId) return;
+    void removePin(state.chatId, id).then(() => overlay.toast('Unpinned'));
+  },
 });
 let settings: Settings = { ...DEFAULT_SETTINGS };
 const track = new MarkerTrack(overlay, (id) => void jumpWithToast(id));

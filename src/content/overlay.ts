@@ -65,12 +65,19 @@ const CSS = `
   box-shadow: 0 8px 24px rgba(0,0,0,.18);
 }
 .pop.show { display: block; }
-.pop button {
-  display: flex; width: 100%; gap: 8px; align-items: baseline; text-align: left;
-  border: 0; background: none; color: inherit; font: inherit; padding: 8px 10px; border-radius: 8px; cursor: pointer;
+.pop .row { display: flex; align-items: center; border-radius: 8px; }
+.pop .row:hover, .pop .row.on { background: var(--hover); }
+.pop .jump {
+  display: flex; flex: 1; min-width: 0; gap: 8px; align-items: baseline; text-align: left;
+  border: 0; background: none; color: inherit; font: inherit; padding: 8px 4px 8px 10px; border-radius: 8px; cursor: pointer;
 }
-.pop button:hover { background: var(--hover); }
-.pop button.on { background: var(--hover); }
+.pop .unpin {
+  flex: none; width: 28px; height: 28px; margin-right: 4px; display: flex; align-items: center; justify-content: center;
+  border: 0; background: none; color: var(--muted); border-radius: 6px; cursor: pointer; opacity: 0;
+}
+.pop .row:hover .unpin, .pop .row:focus-within .unpin { opacity: 1; }
+.pop .unpin:hover { background: var(--hover); color: var(--fg); }
+@media (hover: none) { .pop .unpin { opacity: 1; } }
 .dim { opacity: .55; }
 .pop .t { font-size: 14px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pop .d { flex: none; font-size: 12px; color: var(--muted); }
@@ -101,6 +108,7 @@ export interface BarItem {
 export interface OverlayCallbacks {
   onToggle(el: Element): void;
   onBarJump(id: string): void;
+  onBarUnpin(id: string): void;
 }
 
 /** Max segments drawn in the bar's left indicator (WhatsApp-style); more pins share them. */
@@ -262,10 +270,12 @@ export class Overlay {
   private renderPop(): void {
     this.pop.replaceChildren(
       ...this.barItems.map((item, i) => {
+        const row = document.createElement('div');
+        row.className = i === this.barActive ? 'row on' : 'row';
         const b = document.createElement('button');
         b.type = 'button';
+        b.className = 'jump';
         b.setAttribute('role', 'menuitem');
-        if (i === this.barActive) b.className = 'on';
         const t = document.createElement('span');
         t.className = 't';
         t.textContent = item.title;
@@ -280,7 +290,17 @@ export class Overlay {
           this.renderBar();
           this.cb.onBarJump(item.id);
         });
-        return b;
+        const x = document.createElement('button');
+        x.type = 'button';
+        x.className = 'unpin';
+        x.title = 'Unpin';
+        x.setAttribute('aria-label', `Unpin: ${item.title}`);
+        x.innerHTML =
+          '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+        // The list stays open; setBar() redraws it once the pin is gone.
+        x.addEventListener('click', () => this.cb.onBarUnpin(item.id));
+        row.append(b, x);
+        return row;
       }),
     );
   }
