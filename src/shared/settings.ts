@@ -4,6 +4,8 @@
 export interface Settings {
   /** 📌 in each response's action row, next to Copy / 👍 / 👎. */
   actionButton: boolean;
+  /** ☑ in each response's action row: make todos from the response. */
+  todoButton: boolean;
   /** Floating 📌 when hovering a response (pinning still works with Alt+P). */
   hoverButton: boolean;
   /** WhatsApp-style bar under the chat header. */
@@ -20,6 +22,7 @@ export const SETTINGS_KEY = 'settings';
 
 export const DEFAULT_SETTINGS: Settings = {
   actionButton: true,
+  todoButton: true,
   hoverButton: false,
   pinnedBar: true,
   scrollMarkers: true,
@@ -29,6 +32,7 @@ export const DEFAULT_SETTINGS: Settings = {
 
 export const SETTING_LABELS: { key: keyof Settings; label: string; hint: string }[] = [
   { key: 'actionButton', label: 'Pin button under responses', hint: 'Next to Copy, 👍 and 👎' },
+  { key: 'todoButton', label: 'Todo button under responses', hint: 'Turns a response’s lists and tables into todos' },
   { key: 'hoverButton', label: 'Floating pin button on hover', hint: 'Alt+P pins either way' },
   { key: 'pinnedBar', label: 'Pinned bar', hint: 'Bar under the chat title, like WhatsApp' },
   { key: 'scrollMarkers', label: 'Scrollbar markers', hint: 'A tick per pin along the scrollbar' },

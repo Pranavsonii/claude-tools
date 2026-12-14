@@ -11,13 +11,24 @@ import {
   type ApiMessage,
   type Conversation,
 } from '../shared/conversation';
-import { getChatPins, PIN_PREFIX, removePin, renameChatInPins, replacePin, savePin, upsertChat } from '../shared/storage';
+import { addTodos, getChatPins, PIN_PREFIX, removePin, renameChatInPins, replacePin, savePin, upsertChat } from '../shared/storage';
 import { DEFAULT_SETTINGS, getSettings, onSettingsChanged, type Settings } from '../shared/settings';
 import { pinStatus, STATUS_TEXT, type PinStatus } from '../shared/status';
-import { JUMP_FAILURE_TEXT, type JumpResult, type Pin, type PinStatusReport, type ToBackground, type ToContent } from '../shared/types';
+import {
+  JUMP_FAILURE_TEXT,
+  type JumpResult,
+  type JumpTarget,
+  type PendingJump,
+  type Pin,
+  type PinStatusReport,
+  type ToBackground,
+  type ToContent,
+} from '../shared/types';
 import { contextWindowFor, estimateTokens, parseUsage, type UsageWindow } from '../shared/usage';
 import { chatIdFromPath, excerptOf, formatDate, markdownToPlain, sleep, textHash, titleFromMarkdown, titleFromText } from '../shared/util';
 import { syncActionButtons } from './actionButton';
+import { TodoReview } from './todoReview';
+import { extractActions } from '../shared/actions';
 import { Gauge, MarkerTrack, type Marker } from './extras';
 import { estimateY, scrollTopFor, type Anchor } from './jumpmath';
 import { cleanDomText, mapDomToApi, textsMatch } from './mapping';
@@ -63,6 +74,7 @@ const overlay = new Overlay({
 let settings: Settings = { ...DEFAULT_SETTINGS };
 const track = new MarkerTrack(overlay, (id) => void jumpWithToast(id));
 const gauge = new Gauge(overlay);
+const review = new TodoReview(overlay);
 
 // ---------- DOM helpers ----------
 
@@ -248,9 +260,12 @@ function report(status: Record<string, PinStatus>): void {
 function renderPinned(): void {
   overlay.setPinned(state.entries.filter((e) => pinFor(e.info)).map((e) => e.el));
   syncActionButtons(
-    settings.actionButton && state.chatId ? state.entries.map((e) => ({ el: e.el, pinned: !!pinFor(e.info) })) : null,
+    state.chatId ? state.entries.map((e) => ({ el: e.el, pinned: !!pinFor(e.info) })) : null,
     activeSelector,
-    (el) => void togglePin(el),
+    {
+      onPin: settings.actionButton ? (el) => void togglePin(el) : null,
+      onTodos: settings.todoButton ? (el) => openTodoReview(el) : null,
+    },
   );
   const status = statuses();
   const items = [...state.pins]
@@ -313,6 +328,80 @@ async function togglePin(el: Element): Promise<void> {
   overlay.toast('Pinned');
 }
 
+// ---------- todos ----------
+
+/**
+ * Markdown-ish text rebuilt from the rendered response, for text-only responses (innerText
+ * drops list markers and table pipes, which the extractor relies on).
+ */
+function markdownFromDom(el: Element): string {
+  const out: string[] = [];
+  const walk = (node: Element) => {
+    for (const child of Array.from(node.children)) {
+      const tag = child.tagName;
+      if (/^H[1-6]$/.test(tag)) out.push(`## ${(child as HTMLElement).innerText.trim()}`);
+      else if (tag === 'P') {
+        const t = (child as HTMLElement).innerText.trim();
+        const strongOnly = child.children.length === 1 && child.firstElementChild?.tagName === 'STRONG' && child.firstElementChild.textContent?.trim() === child.textContent?.trim();
+        out.push(strongOnly ? `**${t}**` : t);
+      } else if (tag === 'LI') {
+        let depth = 0;
+        for (let a = child.parentElement; a && a !== el; a = a.parentElement) if (a.tagName === 'LI') depth++;
+        const own = Array.from(child.childNodes)
+          .filter((n) => !(n instanceof Element && (n.tagName === 'UL' || n.tagName === 'OL')))
+          .map((n) => (n instanceof HTMLElement ? n.innerText : n.textContent ?? ''))
+          .join(' ')
+          .trim();
+        out.push(`${'  '.repeat(depth)}- ${own}`);
+        walk(child);
+      } else if (tag === 'TR') {
+        const cellsText = Array.from(child.children).map((c) => (c as HTMLElement).innerText.trim().replace(/\|/g, '/'));
+        const isHead = child.parentElement?.tagName === 'THEAD' || child.querySelector('th');
+        out.push(`| ${cellsText.join(' | ')} |`);
+        if (isHead) out.push(`|${cellsText.map(() => '---').join('|')}|`);
+      } else if (tag === 'PRE') {
+        continue;
+      } else walk(child);
+    }
+  };
+  walk(el);
+  return out.join('\n');
+}
+
+/** Review todos for a rendered response (`el`), or for a pin that isn't rendered right now. */
+function openTodoReview(el: Element | null, fromPin?: Pin): void {
+  if (!state.chatId) return;
+  const entry = el ? entryFor(el) : undefined;
+  const pin = fromPin ?? (entry ? pinFor(entry.info) : undefined);
+  const markdown = entry?.info.markdown ?? (pin?.mode === 'api' ? pin.markdown : undefined) ?? (el ? markdownFromDom(el) : (pin?.markdown ?? ''));
+  const title = pin?.title ?? titleFromMarkdown(markdown);
+  const chatId = state.chatId;
+  const info = entry?.info;
+  review.open(extractActions(markdown), title, (items) => {
+    const now = Date.now();
+    const source = {
+      id: info?.id ?? pin?.id ?? `dom:${textHash(markdown)}`,
+      mode: info?.mode ?? pin?.mode ?? ('dom' as const),
+      textHash: info?.domHash ?? pin?.textHash ?? textHash(markdown),
+      text: (info?.markdown ?? info?.domText ?? pin?.markdown ?? markdown).slice(0, 300),
+      title,
+    };
+    void addTodos(
+      chatId,
+      items.map((it, i) => ({
+        id: crypto.randomUUID(),
+        chatId,
+        chatTitle: chatTitle(),
+        text: it.text,
+        note: it.note,
+        done: false,
+        createdAt: now + i,
+        source,
+      })),
+    ).then(() => overlay.toast(`Added ${items.length} todo${items.length > 1 ? 's' : ''} — see Todos in the side panel`));
+  });
+}
+
 function entryNearestCenter(): Entry | undefined {
   const mid = innerHeight / 2;
   let best: Entry | undefined;
@@ -330,7 +419,12 @@ function entryNearestCenter(): Entry | undefined {
 
 let jumpToken = 0;
 
-function findPinned(pin: Pin): Element | undefined {
+/** What jumps and lookups need from a pin (todo sources provide the same). */
+type Findable = Pick<Pin, 'id' | 'mode' | 'textHash' | 'excerpt'> & { markdown?: string };
+
+const targetToFindable = (t: JumpTarget): Findable => ({ id: t.id, mode: t.mode, textHash: t.textHash, excerpt: t.text, markdown: t.text });
+
+function findPinned(pin: Findable): Element | undefined {
   const exact = state.entries.find((e) => e.info.id === pin.id) ?? state.entries.find((e) => e.info.domHash === pin.textHash);
   if (exact) return exact.el;
   // Text-only pins: the rendered text may have shifted slightly (thinking summary expanded,
@@ -350,10 +444,15 @@ function land(el: Element): JumpResult {
 }
 
 async function jump(pinId: string): Promise<JumpResult> {
-  const token = ++jumpToken;
   if (!state.chatId) return { ok: false, reason: 'no-chat' };
   const pin = state.pins.find((p) => p.id === pinId) ?? (await getChatPins(state.chatId)).find((p) => p.id === pinId);
   if (!pin) return { ok: false, reason: 'not-found' };
+  return jumpTo(pin);
+}
+
+async function jumpTo(pin: Findable): Promise<JumpResult> {
+  const token = ++jumpToken;
+  if (!state.chatId) return { ok: false, reason: 'no-chat' };
 
   refreshEntries();
   const direct = findPinned(pin);
@@ -443,8 +542,8 @@ function waitForChange(scroller: Element, ms: number): Promise<void> {
   });
 }
 
-async function jumpWithToast(pinId: string): Promise<JumpResult> {
-  const res = await jump(pinId);
+async function jumpWithToast(pinId: string | JumpTarget): Promise<JumpResult> {
+  const res = typeof pinId === 'string' ? await jump(pinId) : await jumpTo(targetToFindable(pinId));
   if (!res.ok) overlay.toast(JUMP_FAILURE_TEXT[res.reason], 5000);
   return res;
 }
@@ -669,13 +768,14 @@ async function onChatChange(chatId: string | null): Promise<void> {
 
 /** After "open chat from All pins", the background holds the pin to jump to. */
 async function runPendingJump(chatId: string): Promise<void> {
-  let pinId: string | null = null;
+  let pending: PendingJump | null = null;
   try {
-    pinId = await chrome.runtime.sendMessage<ToBackground, string | null>({ type: 'consume-pending-jump', chatId });
+    pending = await chrome.runtime.sendMessage<ToBackground, PendingJump | null>({ type: 'consume-pending-jump', chatId });
   } catch {
     return;
   }
-  if (!pinId) return;
+  const what = pending?.pinId ?? pending?.target;
+  if (!what) return;
   // Wait for API data (or the DOM-only decision) and for responses to render.
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline && state.chatId === chatId && (state.mode === 'pending' || !assistantEls().length)) {
@@ -683,7 +783,7 @@ async function runPendingJump(chatId: string): Promise<void> {
   }
   if (state.chatId !== chatId) return;
   await sleep(300);
-  await jumpWithToast(pinId);
+  await jumpWithToast(what);
 }
 
 // SPA navigation: claude.ai changes the URL without a reload.
@@ -742,6 +842,22 @@ chrome.runtime.onMessage.addListener((msg: ToContent, _sender, sendResponse) => 
     case 'jump':
       void jumpWithToast(msg.pinId).then(sendResponse);
       return true;
+    case 'jump-target':
+      void jumpWithToast(msg.target).then(sendResponse);
+      return true;
+    case 'make-todos': {
+      const pin = state.pins.find((p) => p.id === msg.pinId);
+      if (!pin) {
+        sendResponse(false);
+        return false;
+      }
+      refreshEntries();
+      const el = findPinned(pin);
+      if (el) openTodoReview(el, pin);
+      else if (pin.markdown) openTodoReview(null, pin);
+      sendResponse(!!(el || pin.markdown));
+      return false;
+    }
     case 'toggle-pin-center': {
       refreshEntries();
       const entry = entryNearestCenter();

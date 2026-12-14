@@ -1,45 +1,66 @@
 import { URLS } from '../selectors';
-import { CHATS_KEY, getAllPins, getChats, PIN_PREFIX, removePin, updatePin } from '../shared/storage';
+import { extractActions } from '../shared/actions';
 import { DEFAULT_SETTINGS, getSettings, onSettingsChanged, setSetting, SETTING_LABELS, type Settings } from '../shared/settings';
 import { STATUS_TEXT, type PinStatus } from '../shared/status';
+import {
+  addTodos,
+  CHATS_KEY,
+  getAllPins,
+  getAllTodos,
+  getChats,
+  PIN_PREFIX,
+  removePin,
+  removeTodos,
+  TODO_PREFIX,
+  updatePin,
+  updateTodo,
+} from '../shared/storage';
 import {
   JUMP_FAILURE_TEXT,
   type ChatMeta,
   type JumpResult,
+  type JumpTarget,
   type PendingJump,
   type Pin,
   type PinStatusReport,
+  type Todo,
   type ToContent,
   type ToPanel,
 } from '../shared/types';
 import { chatIdFromUrl, formatDate } from '../shared/util';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const tabChat = $<HTMLButtonElement>('tab-chat');
-const tabAll = $<HTMLButtonElement>('tab-all');
+const tabPins = $<HTMLButtonElement>('tab-pins');
+const tabTodos = $<HTMLButtonElement>('tab-todos');
 const tabSettings = $<HTMLButtonElement>('tab-settings');
 const search = $<HTMLInputElement>('search');
 const list = $<HTMLElement>('list');
 const statusEl = $<HTMLElement>('status');
 
+type View = 'pins' | 'todos' | 'settings';
+
 const ui = {
-  view: 'chat' as 'chat' | 'all' | 'settings',
+  view: 'pins' as View,
   settings: { ...DEFAULT_SETTINGS } as Settings,
   query: '',
   tab: undefined as chrome.tabs.Tab | undefined,
   pins: {} as Record<string, Pin[]>,
+  todos: {} as Record<string, Todo[]>,
   chats: {} as Record<string, ChatMeta>,
   /** Per-pin message from the last failed jump. */
   flags: new Map<string, string>(),
-  renaming: null as string | null,
+  /** An inline editor is open: don't re-render under it. */
+  editing: false,
   /** Live pin statuses reported by the open chat's tab. */
   status: { chatId: null as string | null, map: {} as Record<string, PinStatus> },
+  /** Sections the user opened / closed, per view ("pins:<chatId>"). Unset = default. */
+  expanded: new Map<string, boolean>(),
 };
 
 // ---------- data ----------
 
 async function loadData(): Promise<void> {
-  [ui.pins, ui.chats] = await Promise.all([getAllPins(), getChats()]);
+  [ui.pins, ui.todos, ui.chats] = await Promise.all([getAllPins(), getAllTodos(), getChats()]);
 }
 
 async function loadTab(): Promise<void> {
@@ -60,13 +81,17 @@ function statusOf(pin: Pin): PinStatus {
 
 const currentChatId = () => chatIdFromUrl(ui.tab?.url);
 
-function matches(pin: Pin, q: string): boolean {
+function matchesQuery(text: string, q: string): boolean {
   if (!q) return true;
-  const hay = `${pin.title} ${pin.excerpt}`.toLowerCase();
+  const hay = text.toLowerCase();
   return q.split(/\s+/).every((t) => hay.includes(t));
 }
 
-// ---------- status ----------
+function chatTitleOf(chatId: string, fallback?: string): string {
+  return ui.chats[chatId]?.title || fallback || 'Untitled chat';
+}
+
+// ---------- status line ----------
 
 let statusTimer = 0;
 function setStatus(text: string, kind: 'warn' | 'info' = 'warn', ms = 6000): void {
@@ -76,30 +101,41 @@ function setStatus(text: string, kind: 'warn' | 'info' = 'warn', ms = 6000): voi
   if (text) statusTimer = window.setTimeout(() => (statusEl.textContent = ''), ms);
 }
 
-// ---------- actions ----------
+// ---------- navigation / jumps ----------
 
-async function openPin(pin: Pin): Promise<void> {
+async function openInChat(chatId: string, msg: ToContent, pending: Omit<PendingJump, 'chatId' | 'ts'>): Promise<JumpResult | undefined> {
   const tab = ui.tab;
-  if (tab?.id !== undefined && currentChatId() === pin.chatId) {
+  if (tab?.id !== undefined && currentChatId() === chatId) {
     try {
-      const res = await chrome.tabs.sendMessage<ToContent, JumpResult>(tab.id, { type: 'jump', pinId: pin.id });
-      if (res?.ok) ui.flags.delete(pin.id);
-      else if (res) ui.flags.set(pin.id, JUMP_FAILURE_TEXT[res.reason]);
-      render();
+      return await chrome.tabs.sendMessage<ToContent, JumpResult>(tab.id, msg);
     } catch {
       setStatus('Reload the claude.ai tab so Claude Pins can connect to it.');
+      return undefined;
     }
-    return;
   }
-
   // Another chat: remember the target, navigate, and let the content script jump once loaded.
-  const pending: PendingJump = { chatId: pin.chatId, pinId: pin.id, ts: Date.now() };
-  await chrome.storage.session.set({ pendingJump: pending });
-  const url = URLS.chatUrl(pin.chatId);
+  await chrome.storage.session.set({ pendingJump: { chatId, ts: Date.now(), ...pending } satisfies PendingJump });
+  const url = URLS.chatUrl(chatId);
   if (tab?.id !== undefined && tab.url?.startsWith('https://claude.ai/')) await chrome.tabs.update(tab.id, { url });
   else await chrome.tabs.create({ url });
   setStatus('Opening chat…', 'info', 3000);
+  return undefined;
 }
+
+async function openPin(pin: Pin): Promise<void> {
+  const res = await openInChat(pin.chatId, { type: 'jump', pinId: pin.id }, { pinId: pin.id });
+  if (res?.ok) ui.flags.delete(pin.id);
+  else if (res) ui.flags.set(pin.id, JUMP_FAILURE_TEXT[res.reason]);
+  render();
+}
+
+async function openTodoSource(todo: Todo): Promise<void> {
+  const target: JumpTarget = { id: todo.source.id, mode: todo.source.mode, textHash: todo.source.textHash, text: todo.source.text };
+  const res = await openInChat(todo.chatId, { type: 'jump-target', target }, { target });
+  if (res && !res.ok) setStatus(JUMP_FAILURE_TEXT[res.reason]);
+}
+
+// ---------- pin actions ----------
 
 async function copyMarkdown(pin: Pin): Promise<void> {
   try {
@@ -110,29 +146,53 @@ async function copyMarkdown(pin: Pin): Promise<void> {
   }
 }
 
-async function unpin(pin: Pin): Promise<void> {
-  await removePin(pin.chatId, pin.id);
-  ui.flags.delete(pin.id);
+/** In the open chat: review on the page. Elsewhere: add the suggested items directly. */
+async function makeTodos(pin: Pin): Promise<void> {
+  const tabId = ui.tab?.id;
+  if (tabId !== undefined && currentChatId() === pin.chatId) {
+    try {
+      const opened = await chrome.tabs.sendMessage<ToContent, boolean>(tabId, { type: 'make-todos', pinId: pin.id });
+      if (opened) return;
+    } catch {
+      /* fall through to direct add */
+    }
+  }
+  const items = extractActions(pin.markdown ?? pin.excerpt).filter((i) => i.suggested);
+  if (!items.length) return setStatus('No list items found in this response. Open the chat and use ☑ to add your own.', 'info');
+  const now = Date.now();
+  await addTodos(
+    pin.chatId,
+    items.map((it, i) => ({
+      id: crypto.randomUUID(),
+      chatId: pin.chatId,
+      chatTitle: pin.chatTitle,
+      text: it.text,
+      note: it.note,
+      done: false,
+      createdAt: now + i,
+      source: { id: pin.id, mode: pin.mode, textHash: pin.textHash, text: (pin.markdown ?? pin.excerpt).slice(0, 300), title: pin.title },
+    })),
+  );
+  setStatus(`Added ${items.length} todo${items.length > 1 ? 's' : ''}`, 'info', 3000);
 }
 
-function startRename(pin: Pin, li: HTMLElement): void {
-  ui.renaming = pin.id;
-  const titleBtn = li.querySelector('.title') as HTMLElement;
+/** Swap a text node for an input; Enter / blur saves, Escape cancels. */
+function inlineEdit(target: HTMLElement, value: string, label: string, save: (v: string) => Promise<void>): void {
+  ui.editing = true;
   const input = document.createElement('input');
   input.className = 'rename-input';
-  input.value = pin.title;
-  input.setAttribute('aria-label', 'Pin title');
-  titleBtn.replaceWith(input);
+  input.value = value;
+  input.setAttribute('aria-label', label);
+  target.replaceWith(input);
   input.focus();
   input.select();
-
   let done = false;
-  const finish = async (save: boolean) => {
+  const finish = async (ok: boolean) => {
     if (done) return;
     done = true;
-    ui.renaming = null;
-    const title = input.value.trim();
-    if (save && title && title !== pin.title) await updatePin(pin.chatId, pin.id, { title, customTitle: true });
+    ui.editing = false;
+    const v = input.value.trim();
+    if (ok && v && v !== value) await save(v);
     else render();
   };
   input.addEventListener('keydown', (e) => {
@@ -142,7 +202,7 @@ function startRename(pin: Pin, li: HTMLElement): void {
   input.addEventListener('blur', () => void finish(true));
 }
 
-// ---------- rendering ----------
+// ---------- rendering helpers ----------
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: (Node | string)[]) {
   const node = Object.assign(document.createElement(tag), props);
@@ -160,6 +220,42 @@ function actionBtn(label: string, icon: string, onClick: () => void): HTMLButton
   return b;
 }
 
+function empty(text: string): HTMLElement {
+  return el('div', { className: 'empty', textContent: text });
+}
+
+/**
+ * One collapsible section per chat. The open chat comes first and starts expanded; others
+ * start collapsed (all expand while searching). Remembers what the user toggles.
+ */
+function section(view: 'pins' | 'todos', chatId: string, title: string, count: string, body: HTMLElement, flag?: string): HTMLElement {
+  const key = `${view}:${chatId}`;
+  const isCurrent = chatId === currentChatId();
+  const open = ui.query.trim() ? true : (ui.expanded.get(key) ?? isCurrent);
+  const details = el('details', { className: isCurrent ? 'group current' : 'group' });
+  details.open = open;
+  const summary = el(
+    'summary',
+    {},
+    el('span', { className: 'chev', textContent: '›' }),
+    el('span', { className: 'gtitle', textContent: title }),
+  );
+  if (isCurrent) summary.append(el('span', { className: 'here', textContent: 'This chat' }));
+  if (flag) summary.append(el('span', { className: 'flag', textContent: flag }));
+  summary.append(el('span', { className: 'count', textContent: count }));
+  details.append(summary, body);
+  details.addEventListener('toggle', () => ui.expanded.set(key, details.open));
+  return details;
+}
+
+/** Chats ordered: open chat first, then most recent activity. */
+function orderChats(ids: string[], latest: (id: string) => number): string[] {
+  const cur = currentChatId();
+  return [...ids].sort((a, b) => (a === cur ? -1 : b === cur ? 1 : latest(b) - latest(a)));
+}
+
+// ---------- Pins view ----------
+
 function pinItem(pin: Pin): HTMLLIElement {
   const li = el('li', { className: 'pin' });
   const title = el('button', { className: 'title', type: 'button', textContent: pin.title, title: 'Jump to this response' });
@@ -168,9 +264,12 @@ function pinItem(pin: Pin): HTMLLIElement {
   const actions = el(
     'div',
     { className: 'actions' },
-    actionBtn('Rename', '✎', () => startRename(pin, li)),
+    actionBtn('Make todos', '☑', () => void makeTodos(pin)),
+    actionBtn('Rename', '✎', () =>
+      inlineEdit(title, pin.title, 'Pin title', (v) => updatePin(pin.chatId, pin.id, { title: v, customTitle: true })),
+    ),
     actionBtn('Copy as Markdown', '⧉', () => void copyMarkdown(pin)),
-    actionBtn('Unpin', '✕', () => void unpin(pin)),
+    actionBtn('Unpin', '✕', () => void removePin(pin.chatId, pin.id).then(() => ui.flags.delete(pin.id))),
   );
 
   const meta = el('div', { className: 'meta' }, `Pinned ${formatDate(pin.createdAt)}`);
@@ -184,40 +283,85 @@ function pinItem(pin: Pin): HTMLLIElement {
   return li;
 }
 
-function empty(text: string): HTMLElement {
-  return el('div', { className: 'empty', textContent: text });
-}
+function renderPins(q: string): void {
+  const groups = Object.entries(ui.pins)
+    .map(([chatId, pins]) => ({ chatId, pins: pins.filter((p) => matchesQuery(`${p.title} ${p.excerpt}`, q)) }))
+    .filter((g) => g.pins.length);
+  const byId = new Map(groups.map((g) => [g.chatId, g]));
+  const ids = orderChats([...byId.keys()], (id) => Math.max(...byId.get(id)!.pins.map((p) => p.createdAt)));
 
-function renderChat(q: string): void {
-  const chatId = currentChatId();
-  if (!chatId) return void list.replaceChildren(empty('Open a chat on claude.ai to see its pins.'));
-  const pins = (ui.pins[chatId] ?? []).filter((p) => matches(p, q)).sort((a, b) => a.messageIndex - b.messageIndex);
-  if (!pins.length) {
-    return void list.replaceChildren(
-      empty(q ? 'No pins match your search.' : 'No pins in this chat yet. Hover a response and click 📌, or press Alt+P.'),
+  const cur = currentChatId();
+  const nodes: HTMLElement[] = [];
+  if (cur && !byId.has(cur) && !q) {
+    nodes.push(empty('No pins in this chat yet. Click 📌 under a response, or press Alt+P.'));
+  }
+  for (const chatId of ids) {
+    const { pins } = byId.get(chatId)!;
+    const sorted = [...pins].sort((a, b) => a.messageIndex - b.messageIndex);
+    const body = el('ul', {}, ...sorted.map(pinItem));
+    nodes.push(
+      section('pins', chatId, chatTitleOf(chatId, pins[0].chatTitle), String(pins.length), body, ui.chats[chatId]?.unavailable ? 'chat unavailable' : undefined),
     );
   }
-  list.replaceChildren(el('ul', {}, ...pins.map(pinItem)));
+  if (!ids.length && (q || !cur)) nodes.push(empty(q ? 'No pins match your search.' : 'No pins yet. Open a chat on claude.ai and click 📌 under a response.'));
+  list.replaceChildren(...nodes);
 }
 
-function renderAll(q: string): void {
-  const groups = Object.entries(ui.pins)
-    .map(([chatId, pins]) => ({ chatId, pins: pins.filter((p) => matches(p, q)) }))
-    .filter((g) => g.pins.length)
-    .sort((a, b) => Math.max(...b.pins.map((p) => p.createdAt)) - Math.max(...a.pins.map((p) => p.createdAt)));
+// ---------- Todos view ----------
 
-  if (!groups.length) return void list.replaceChildren(empty(q ? 'No pins match your search.' : 'No pins yet.'));
+function todoItem(todo: Todo): HTMLLIElement {
+  const li = el('li', { className: todo.done ? 'todo done' : 'todo' });
+  const cb = document.createElement('input');
+  cb.type = 'checkbox';
+  cb.checked = todo.done;
+  cb.setAttribute('aria-label', 'Done');
+  cb.addEventListener('change', () => void updateTodo(todo.chatId, todo.id, { done: cb.checked }));
 
-  list.replaceChildren(
-    ...groups.map(({ chatId, pins }) => {
-      const meta = ui.chats[chatId];
-      const heading = el('h3', {}, meta?.title || pins[0].chatTitle || 'Untitled chat');
-      if (meta?.unavailable) heading.append(el('span', { className: 'flag', textContent: 'chat unavailable' }));
-      const sorted = [...pins].sort((a, b) => a.messageIndex - b.messageIndex);
-      return el('section', {}, heading, el('ul', {}, ...sorted.map(pinItem)));
-    }),
+  const text = el('span', { className: 'ttext', textContent: todo.text });
+  const body = el('div', { className: 'tbody' }, text);
+  if (todo.note) body.append(el('span', { className: 'tnote', textContent: todo.note }));
+  const src = el('button', { className: 'tsrc', type: 'button', textContent: `↗ ${todo.source.title}`, title: 'Jump to the response this came from' });
+  src.addEventListener('click', () => void openTodoSource(todo));
+  body.append(src);
+
+  const actions = el(
+    'div',
+    { className: 'actions' },
+    actionBtn('Edit', '✎', () => inlineEdit(text, todo.text, 'Todo text', (v) => updateTodo(todo.chatId, todo.id, { text: v }))),
+    actionBtn('Delete', '✕', () => void removeTodos(todo.chatId, [todo.id])),
   );
+  li.append(cb, body, actions);
+  return li;
 }
+
+function renderTodos(q: string): void {
+  const groups = Object.entries(ui.todos)
+    .map(([chatId, todos]) => ({ chatId, todos: todos.filter((t) => matchesQuery(`${t.text} ${t.note ?? ''}`, q)) }))
+    .filter((g) => g.todos.length);
+  const byId = new Map(groups.map((g) => [g.chatId, g]));
+  const ids = orderChats([...byId.keys()], (id) => Math.max(...byId.get(id)!.todos.map((t) => t.createdAt)));
+
+  const nodes: HTMLElement[] = [];
+  for (const chatId of ids) {
+    const { todos } = byId.get(chatId)!;
+    // Open first (in the order they were added), done at the bottom.
+    const sorted = [...todos].sort((a, b) => Number(a.done) - Number(b.done) || a.createdAt - b.createdAt);
+    const doneCount = todos.filter((t) => t.done).length;
+    const body = el('div', {}, el('ul', {}, ...sorted.map(todoItem)));
+    if (doneCount) {
+      const clear = el('button', { className: 'clear-done', type: 'button', textContent: `Clear ${doneCount} done` });
+      clear.addEventListener('click', () => void removeTodos(chatId, todos.filter((t) => t.done).map((t) => t.id)));
+      body.append(clear);
+    }
+    nodes.push(section('todos', chatId, chatTitleOf(chatId, todos[0].chatTitle), `${doneCount}/${todos.length}`, body));
+  }
+  if (!ids.length) {
+    nodes.push(empty(q ? 'No todos match your search.' : 'No todos yet. Click ☑ under a response to turn its lists and tables into todos.'));
+  }
+  list.replaceChildren(...nodes);
+}
+
+// ---------- Settings view ----------
 
 function renderSettings(): void {
   const rows = SETTING_LABELS.map(({ key, label, hint }) => {
@@ -236,45 +380,49 @@ function renderSettings(): void {
       { className: 'settings' },
       el('h2', { textContent: 'Show on claude.ai' }),
       ...rows,
-      el('p', { className: 'about', textContent: 'Pins and settings stay in this browser. Shortcuts can be changed at chrome://extensions/shortcuts.' }),
+      el('p', { className: 'about', textContent: 'Pins, todos and settings stay in this browser. Shortcuts can be changed at chrome://extensions/shortcuts.' }),
     ),
   );
 }
 
+// ---------- render ----------
+
 function render(): void {
-  if (ui.renaming) return; // don't clobber an open rename field
-  tabChat.setAttribute('aria-selected', String(ui.view === 'chat'));
-  tabAll.setAttribute('aria-selected', String(ui.view === 'all'));
+  if (ui.editing) return; // don't clobber an open inline editor
+  tabPins.setAttribute('aria-selected', String(ui.view === 'pins'));
+  tabTodos.setAttribute('aria-selected', String(ui.view === 'todos'));
   tabSettings.setAttribute('aria-pressed', String(ui.view === 'settings'));
   search.hidden = ui.view === 'settings';
+  search.placeholder = ui.view === 'todos' ? 'Search todos' : 'Search pins';
   const q = ui.query.trim().toLowerCase();
   if (ui.view === 'settings') renderSettings();
-  else if (ui.view === 'chat') renderChat(q);
-  else renderAll(q);
+  else if (ui.view === 'todos') renderTodos(q);
+  else renderPins(q);
 }
 
 // ---------- wiring ----------
 
-tabChat.addEventListener('click', () => ((ui.view = 'chat'), render()));
-tabAll.addEventListener('click', () => ((ui.view = 'all'), render()));
-let lastListView: 'chat' | 'all' = 'chat';
-tabSettings.addEventListener('click', () => {
-  if (ui.view === 'settings') ui.view = lastListView;
-  else {
-    lastListView = ui.view;
-    ui.view = 'settings';
-  }
+let lastListView: 'pins' | 'todos' = 'pins';
+const show = (v: View) => {
+  if (v !== 'settings') lastListView = v;
+  ui.view = v;
   render();
-});
+};
+tabPins.addEventListener('click', () => show('pins'));
+tabTodos.addEventListener('click', () => show('todos'));
+tabSettings.addEventListener('click', () => show(ui.view === 'settings' ? lastListView : 'settings'));
+search.addEventListener('input', () => ((ui.query = search.value), render()));
+
 onSettingsChanged((s) => {
   ui.settings = s;
   if (ui.view === 'settings') render();
 });
-search.addEventListener('input', () => ((ui.query = search.value), render()));
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
-  if (Object.keys(changes).some((k) => k.startsWith(PIN_PREFIX) || k === CHATS_KEY)) void loadData().then(render);
+  if (Object.keys(changes).some((k) => k.startsWith(PIN_PREFIX) || k.startsWith(TODO_PREFIX) || k === CHATS_KEY)) {
+    void loadData().then(render);
+  }
 });
 
 const refreshTab = () => void loadTab().then(render);

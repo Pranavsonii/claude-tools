@@ -54,7 +54,7 @@ when the API shape doesn't match. All selectors / endpoints live in `src/selecto
 - [~] Gear button in the side panel → toggles for: hover pin button, pinned bar, scrollbar markers, usage & context gauge, toolbar badge
 - [~] Applied live in every claude.ai tab; gauge off = no usage fetches
 
-## 3. Side panel — "This chat"
+## 3. Side panel — Pins tab (per-chat accordions; open chat first and expanded)
 - [~] Pins for the open chat, in chat order; title + pinned date
 - [~] Click → scroll + 1.5s highlight flash
 - [~] Rename, unpin, copy as Markdown (raw Markdown from API)
@@ -71,9 +71,17 @@ when the API shape doesn't match. All selectors / endpoints live in `src/selecto
 - [~] Text-only pins also found by fuzzy text match; far jumps scroll instantly instead of smoothly
 - [ ] Re-test: the "Do flags pehle" pin in the 200-message chat
 
-## 5. Side panel — "All pins"
-- [~] Grouped by chat title, "chat unavailable" label
+## 5. Other chats in the Pins tab
+- [~] Collapsed section per chat (remembers open/closed), "chat unavailable" label; search expands all
 - [~] Click pin from another chat → open chat, auto-jump once loaded
+
+## 5b. Todos from responses (Dec 14)
+- [x] `extractActions(markdown)`: list items, `- [ ]` checkboxes, table rows (other cells → note); skips code; items under action headings ("Next steps", "Is hafte se shuru kijiye", …) pre-ticked — tests in `tests/actions.test.ts`
+- [~] ☑ button in the response action row → review card (untick, edit, add your own) → save
+- [~] ☑ on a pin in the side panel: opens the review on the page if that chat is open, else adds the suggested items directly
+- [~] Todos tab: per-chat accordions, done checkbox (done sink to bottom), edit, delete, "Clear n done", ↗ jump back to the source response (works for unpinned responses, and across chats)
+- [~] Setting "Todo button under responses"
+- [x] Branding: "Created by Pranav Soni · pranavsoni.dev" footer in the side panel; manifest description + homepage_url
 
 ## 6. Search
 - [~] Instant filter over title + excerpt
@@ -98,6 +106,7 @@ when the API shape doesn't match. All selectors / endpoints live in `src/selecto
 - [ ] Pins survive a browser restart
 - [ ] Regenerate a pinned response → old pin reports "other branch", no crash
 - [ ] Two claude.ai tabs stay in sync
+- [ ] ☑ appears next to 📌 in the action row; review card saves; ↗ in Todos jumps to the right response
 
 ## How to load
 1. `npm run build`

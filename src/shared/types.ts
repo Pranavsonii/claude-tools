@@ -22,6 +22,29 @@ export interface Pin {
   createdAt: number;
 }
 
+/** Enough to find a response on the page again (a pin is one; a todo's source is another). */
+export interface JumpTarget {
+  /** Message UUID, or "dom:<hash>". */
+  id: string;
+  mode: PinMode;
+  textHash: string;
+  /** Start of the response text, for fuzzy matching when the id can't be used. */
+  text: string;
+}
+
+export interface Todo {
+  id: string;
+  chatId: string;
+  chatTitle: string;
+  text: string;
+  /** Extra detail, e.g. other cells of a table row ("8-10 hrs"). */
+  note?: string;
+  done: boolean;
+  createdAt: number;
+  /** The response it came from. */
+  source: JumpTarget & { title: string };
+}
+
 export interface ChatMeta {
   chatId: string;
   title: string;
@@ -36,6 +59,8 @@ export type JumpResult = { ok: true } | { ok: false; reason: JumpFailure };
 /** Messages sent to the content script. */
 export type ToContent =
   | { type: 'jump'; pinId: string }
+  | { type: 'jump-target'; target: JumpTarget }
+  | { type: 'make-todos'; pinId: string }
   | { type: 'toggle-pin-center' }
   | { type: 'step-pin'; dir: 1 | -1 }
   | { type: 'get-pin-status' };
@@ -57,7 +82,8 @@ export type ToPanel = { type: 'close' };
 
 export interface PendingJump {
   chatId: string;
-  pinId: string;
+  pinId?: string;
+  target?: JumpTarget;
   ts: number;
 }
 

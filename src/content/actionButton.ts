@@ -1,18 +1,26 @@
-// A pin button inside each response's own action row (next to Copy / 👍 / 👎), styled like its
-// neighbours. React owns that row and may re-render it, so buttons are re-added whenever the
-// page changes (sync runs from the content script's mutation handler).
+// Buttons inside each response's own action row (next to Copy / 👍 / 👎), styled like their
+// neighbours: 📌 pin / unpin and ☑ make todos. React owns that row and may re-render it, so
+// buttons are re-added whenever the page changes (sync runs from the mutation handler).
 
 import { DOM } from '../selectors';
 import { ACCENT } from './overlay';
 
 const ATTR = 'data-claude-pins-action';
-/** Which response each injected button pins (rows can be reused by React). */
+/** Which response each injected button acts on (rows can be reused by React). */
 const ownerOf = new WeakMap<Element, Element>();
 
-const ICON = (filled: boolean) => `
+const PIN_ICON = (filled: boolean) => `
 <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" style="display:block">
   <path d="M15 3l6 6-3 1-4 4 1 5-2 2-4-4-5 5-1-1 5-5-4-4 2-2 5 1 4-4z"
     fill="${filled ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+</svg>`;
+
+const TODO_ICON = `
+<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" style="display:block" fill="none"
+  stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="3.5" y="4" width="6" height="6" rx="1.5"/><path d="M5 7l1.2 1.2L8.5 5.8"/>
+  <rect x="3.5" y="14" width="6" height="6" rx="1.5"/>
+  <path d="M13 7h7.5M13 17h7.5"/>
 </svg>`;
 
 /**
@@ -37,17 +45,42 @@ export interface ActionTarget {
   pinned: boolean;
 }
 
-/** Add / update / remove pin buttons. Returns the responses that got one. */
-export function syncActionButtons(
-  targets: ActionTarget[] | null,
-  responseSelector: string,
-  onToggle: (el: Element) => void,
-): Set<Element> {
-  const placed = new Set<Element>();
-  if (!targets) {
-    document.querySelectorAll(`[${ATTR}]`).forEach((b) => b.remove());
-    return placed;
+export interface ActionHandlers {
+  /** null = no pin button. */
+  onPin: ((el: Element) => void) | null;
+  /** null = no todo button. */
+  onTodos: ((el: Element) => void) | null;
+}
+
+function makeButton(kind: 'pin' | 'todo', copy: HTMLElement, handler: (el: Element) => void): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.setAttribute(ATTR, kind);
+  // Borrow the Copy button's classes so size, hover and colours match the row.
+  btn.className = copy.className;
+  btn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const owner = ownerOf.get(e.currentTarget as Element);
+    if (owner) handler(owner);
+  });
+  if (kind === 'todo') {
+    btn.innerHTML = TODO_ICON;
+    btn.title = 'Make todos from this response';
+    btn.setAttribute('aria-label', btn.title);
   }
+  return btn;
+}
+
+/** Add / update / remove the row buttons. */
+export function syncActionButtons(targets: ActionTarget[] | null, responseSelector: string, handlers: ActionHandlers): void {
+  if (!targets || (!handlers.onPin && !handlers.onTodos)) {
+    document.querySelectorAll(`[${ATTR}]`).forEach((b) => b.remove());
+    return;
+  }
+  if (!handlers.onPin) document.querySelectorAll(`[${ATTR}="pin"]`).forEach((b) => b.remove());
+  if (!handlers.onTodos) document.querySelectorAll(`[${ATTR}="todo"]`).forEach((b) => b.remove());
+
   for (const { el, pinned } of targets) {
     const copy = copyButtonFor(el, responseSelector);
     if (!copy) continue;
@@ -57,36 +90,37 @@ export function syncActionButtons(
     const row = item.parentElement;
     if (!row) continue;
 
-    let btn = row.querySelector<HTMLButtonElement>(`:scope > [${ATTR}]`);
-    if (!btn) {
-      btn = document.createElement('button');
-      btn.type = 'button';
-      btn.setAttribute(ATTR, '');
-      // Borrow the Copy button's classes so size, hover and colours match the row.
-      btn.className = copy.className;
-      btn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const owner = ownerOf.get(e.currentTarget as Element);
-        if (owner) onToggle(owner);
-      });
-      // After the last action in the row (before the timestamp text).
-      const actions = Array.from(row.children).filter((c) => c.matches('button') || c.querySelector('button'));
-      (actions[actions.length - 1] ?? item).after(btn);
-    }
-    ownerOf.set(btn, el);
+    // After the last of the row's own actions (before the timestamp text).
+    const ownActions = Array.from(row.children).filter((c) => !c.hasAttribute(ATTR) && (c.matches('button') || c.querySelector('button')));
+    let anchor: Element = ownActions[ownActions.length - 1] ?? item;
 
-    const state = pinned ? 'on' : 'off';
-    if (btn.dataset.state !== state) {
-      btn.dataset.state = state;
-      btn.innerHTML = ICON(pinned);
-      btn.style.color = pinned ? ACCENT : '';
-      const label = pinned ? 'Unpin response (Alt+P)' : 'Pin response (Alt+P)';
-      btn.title = label;
-      btn.setAttribute('aria-label', label);
-      btn.setAttribute('aria-pressed', String(pinned));
+    if (handlers.onPin) {
+      let pin = row.querySelector<HTMLButtonElement>(`:scope > [${ATTR}="pin"]`);
+      if (!pin) {
+        pin = makeButton('pin', copy, handlers.onPin);
+        anchor.after(pin);
+      }
+      ownerOf.set(pin, el);
+      const state = pinned ? 'on' : 'off';
+      if (pin.dataset.state !== state) {
+        pin.dataset.state = state;
+        pin.innerHTML = PIN_ICON(pinned);
+        pin.style.color = pinned ? ACCENT : '';
+        const label = pinned ? 'Unpin response (Alt+P)' : 'Pin response (Alt+P)';
+        pin.title = label;
+        pin.setAttribute('aria-label', label);
+        pin.setAttribute('aria-pressed', String(pinned));
+      }
+      anchor = pin;
     }
-    placed.add(el);
+
+    if (handlers.onTodos) {
+      let todo = row.querySelector<HTMLButtonElement>(`:scope > [${ATTR}="todo"]`);
+      if (!todo) {
+        todo = makeButton('todo', copy, handlers.onTodos);
+        anchor.after(todo);
+      }
+      ownerOf.set(todo, el);
+    }
   }
-  return placed;
 }

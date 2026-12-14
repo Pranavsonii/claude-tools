@@ -9,14 +9,18 @@
   <body>
     <header>
       <div class="tabs" role="tablist">
-        <button role="tab" id="tab-chat" aria-selected="true">This chat</button>
-        <button role="tab" id="tab-all" aria-selected="false">All pins</button>
+        <button role="tab" id="tab-pins" aria-selected="true">Pins</button>
+        <button role="tab" id="tab-todos" aria-selected="false">Todos</button>
         <button id="tab-settings" class="gear" type="button" title="Settings" aria-label="Settings" aria-pressed="false">⚙</button>
       </div>
-      <input id="search" type="search" placeholder="Search pins" autocomplete="off" aria-label="Search pins" />
+      <input id="search" type="search" placeholder="Search" autocomplete="off" aria-label="Search" />
     </header>
     <div id="status" role="status" aria-live="polite"></div>
     <main id="list"></main>
+    <footer class="brand">
+      Created by Pranav Soni ·
+      <a href="https://pranavsoni.dev" target="_blank" rel="noopener">pranavsoni.dev</a>
+    </footer>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

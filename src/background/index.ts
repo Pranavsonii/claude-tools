@@ -64,7 +64,7 @@ chrome.runtime.onMessage.addListener((msg: ToBackground, sender, sendResponse) =
     const { pendingJump } = (await chrome.storage.session.get('pendingJump')) as { pendingJump?: PendingJump };
     if (pendingJump && pendingJump.chatId === msg.chatId && Date.now() - pendingJump.ts < 60_000) {
       await chrome.storage.session.remove('pendingJump');
-      sendResponse(pendingJump.pinId);
+      sendResponse(pendingJump);
     } else {
       sendResponse(null);
     }

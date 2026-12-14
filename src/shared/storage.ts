@@ -1,10 +1,11 @@
-import type { ChatMeta, Pin } from './types';
+import type { ChatMeta, Pin, Todo } from './types';
 
 // Layout in chrome.storage.local:
 //   "pins:<chatId>" → Pin[]   (one key per chat, so a write never rewrites every pin)
 //   "chats"         → Record<chatId, ChatMeta>
 
 export const PIN_PREFIX = 'pins:';
+export const TODO_PREFIX = 'todos:';
 export const CHATS_KEY = 'chats';
 
 const pinKey = (chatId: string) => PIN_PREFIX + chatId;
@@ -75,6 +76,51 @@ export function renameChatInPins(chatId: string, chatTitle: string): Promise<voi
     const pins = await getChatPins(chatId);
     if (!pins.length || pins.every((p) => p.chatTitle === chatTitle)) return;
     await writeChatPins(chatId, pins.map((p) => ({ ...p, chatTitle })));
+  });
+}
+
+// ---- todos: "todos:<chatId>" → Todo[] ----
+
+const todoKey = (chatId: string) => TODO_PREFIX + chatId;
+
+export async function getChatTodos(chatId: string): Promise<Todo[]> {
+  const got = await chrome.storage.local.get(todoKey(chatId));
+  return (got[todoKey(chatId)] as Todo[] | undefined) ?? [];
+}
+
+export async function getAllTodos(): Promise<Record<string, Todo[]>> {
+  const all = await chrome.storage.local.get(null);
+  const out: Record<string, Todo[]> = {};
+  for (const [k, v] of Object.entries(all)) {
+    if (k.startsWith(TODO_PREFIX) && Array.isArray(v) && v.length) out[k.slice(TODO_PREFIX.length)] = v as Todo[];
+  }
+  return out;
+}
+
+async function writeChatTodos(chatId: string, todos: Todo[]): Promise<void> {
+  if (todos.length) await chrome.storage.local.set({ [todoKey(chatId)]: todos });
+  else await chrome.storage.local.remove(todoKey(chatId));
+}
+
+export function addTodos(chatId: string, todos: Todo[]): Promise<void> {
+  return serial(async () => {
+    const existing = await getChatTodos(chatId);
+    const have = new Set(existing.map((t) => `${t.source.id}|${t.text.toLowerCase()}`));
+    const fresh = todos.filter((t) => !have.has(`${t.source.id}|${t.text.toLowerCase()}`));
+    await writeChatTodos(chatId, [...existing, ...fresh]);
+  });
+}
+
+export function updateTodo(chatId: string, id: string, patch: Partial<Todo>): Promise<void> {
+  return serial(async () => {
+    await writeChatTodos(chatId, (await getChatTodos(chatId)).map((t) => (t.id === id ? { ...t, ...patch } : t)));
+  });
+}
+
+export function removeTodos(chatId: string, ids: string[]): Promise<void> {
+  const drop = new Set(ids);
+  return serial(async () => {
+    await writeChatTodos(chatId, (await getChatTodos(chatId)).filter((t) => !drop.has(t.id)));
   });
 }
 
