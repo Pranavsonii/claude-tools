@@ -13,6 +13,7 @@ import {
 import { getChatPins, PIN_PREFIX, removePin, renameChatInPins, savePin, upsertChat } from '../shared/storage';
 import { JUMP_FAILURE_TEXT, type JumpResult, type Pin, type ToBackground, type ToContent } from '../shared/types';
 import { chatIdFromPath, excerptOf, formatDate, markdownToPlain, sleep, textHash, titleFromMarkdown, titleFromText } from '../shared/util';
+import { estimateY, scrollTopFor, type Anchor } from './jumpmath';
 import { mapDomToApi } from './mapping';
 import { Overlay } from './overlay';
 
@@ -37,6 +38,8 @@ const state = {
   orgId: undefined as string | undefined,
   conv: null as Conversation | null,
   branch: [] as ApiMessage[],
+  /** Message uuid → position on the shown branch (human and assistant messages both count). */
+  branchPos: new Map<string, number>(),
   /** pending: waiting for API data; api: have it; dom: gave up on the API for this chat. */
   mode: 'pending' as 'pending' | 'api' | 'dom',
   pins: [] as Pin[],
@@ -273,20 +276,39 @@ async function jump(pinId: string): Promise<JumpResult> {
     if (!state.branch.some((m) => m.uuid === pin.id)) return { ok: false, reason: 'other-branch' };
   }
 
-  // Not rendered yet: scroll up step by step so older messages load, until found or 10s.
+  // Not rendered yet. With API data we know where the message sits in the chat, so estimate
+  // its scroll position from the messages that are rendered and go straight there; repeat as
+  // older messages load in (each pass learns from more anchors). Without API data, scroll up
+  // two screens at a time. Gives up after 10s, or once the top stops loading anything new.
   const deadline = Date.now() + 10_000;
   const first = state.entries[0]?.el ?? assistantEls()[0];
   if (!first) return { ok: false, reason: 'not-found' };
   const scroller = scrollerFor(first);
+  const targetPos = pin.mode === 'api' ? state.branchPos.get(pin.id) : undefined;
   let stuckSince = 0;
+  let stalls = 0;
+
   while (Date.now() < deadline) {
     if (token !== jumpToken) return { ok: false, reason: 'timeout' }; // superseded by a newer jump
+    const view = scroller.clientHeight;
+    const maxScroll = scroller.scrollHeight - view;
     const before = scroller.scrollTop;
-    scroller.scrollTop = Math.max(0, before - scroller.clientHeight * 0.9);
-    await sleep(300);
+
+    let next = before - view * 2;
+    if (targetPos !== undefined) {
+      const y = estimateY(anchorsIn(scroller), targetPos);
+      if (y !== null) next = scrollTopFor(y, view, maxScroll);
+      // Estimate landed where we already are and it's still not there: nudge upward.
+      if (Math.abs(next - before) < 4) next = before - view * (++stalls > 2 ? 2 : 1);
+    }
+    next = Math.min(Math.max(0, next), Math.max(0, maxScroll));
+    scroller.scrollTop = next;
+
+    await waitForChange(scroller, 450);
     refreshEntries();
     const el = findPinned(pin);
     if (el) return land(el);
+
     if (scroller.scrollTop === 0 && before === 0) {
       // At the top: give lazy loading a moment, then stop if nothing new appears.
       stuckSince ||= Date.now();
@@ -296,6 +318,39 @@ async function jump(pinId: string): Promise<JumpResult> {
     }
   }
   return { ok: false, reason: 'timeout' };
+}
+
+/** Rendered messages with a known branch position, in the scroller's content coordinates. */
+function anchorsIn(scroller: Element): Anchor[] {
+  const whole = scroller === document.scrollingElement || scroller === document.documentElement;
+  const originTop = whole ? 0 : scroller.getBoundingClientRect().top;
+  const anchors: Anchor[] = [];
+  for (const e of state.entries) {
+    if (e.info.mode !== 'api') continue;
+    const pos = state.branchPos.get(e.info.id);
+    if (pos === undefined) continue;
+    anchors.push({ pos, y: e.el.getBoundingClientRect().top - originTop + scroller.scrollTop });
+  }
+  return anchors;
+}
+
+/** Resolve shortly after the scroller's content changes (older messages loading), or after `ms`. */
+function waitForChange(scroller: Element, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    let settle = 0;
+    const done = () => {
+      obs.disconnect();
+      clearTimeout(timer);
+      clearTimeout(settle);
+      resolve();
+    };
+    const obs = new MutationObserver(() => {
+      clearTimeout(settle);
+      settle = window.setTimeout(done, 120);
+    });
+    obs.observe(scroller, { childList: true, subtree: true });
+    const timer = window.setTimeout(done, ms);
+  });
 }
 
 async function jumpWithToast(pinId: string): Promise<JumpResult> {
@@ -318,6 +373,7 @@ async function stepPin(dir: 1 | -1): Promise<void> {
 function setConversation(conv: Conversation): void {
   state.conv = conv;
   state.branch = branchPath(conv);
+  state.branchPos = new Map(state.branch.map((m, i) => [m.uuid, i]));
   state.mode = 'api';
   state.orgId = conv.orgId ?? state.orgId;
   state.convVersion++;
@@ -390,6 +446,7 @@ async function onChatChange(chatId: string | null): Promise<void> {
   state.chatId = chatId;
   state.conv = null;
   state.branch = [];
+  state.branchPos = new Map();
   state.mode = 'pending';
   state.streaming = false;
   state.entries = [];

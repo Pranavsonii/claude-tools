@@ -7,8 +7,9 @@ fetch it ourselves only when that misses (B), and fall back to DOM-only (text ha
 when the API shape doesn't match. All selectors / endpoints live in `src/selectors.ts`.
 
 ## 0. Setup
+- [x] Git repo (`main` = MVP baseline)
 - [x] Vite + TypeScript project, MV3 manifest, build script (IIFE content scripts, ES module background)
-- [x] Unit tests for the pure logic (parsing, branch path, DOM↔API mapping, titles) — 14 passing
+- [x] Unit tests for the pure logic (parsing, branch path, DOM↔API mapping, titles, jump estimate) — 20 passing
 
 ## 1. Conversation data layer
 - [~] MAIN-world script wraps `fetch`, forwards conversation JSON to the content script
@@ -36,7 +37,7 @@ when the API shape doesn't match. All selectors / endpoints live in `src/selecto
 
 ## 4. Reliable jump
 - [~] Map pins to DOM by message UUID, fall back to text hash
-- [~] Scroll up step by step to load older messages; 10s timeout message
+- [~] Estimate the target's scroll position from rendered messages and go straight there, re-estimating as older messages load (DOM-only mode: two screens per step); 10s timeout message
 - [~] "On another branch" vs "not found" when a pin isn't on the shown branch
 
 ## 5. Side panel — "All pins"
@@ -90,7 +91,6 @@ If something doesn't match, fix the selector / field name in `src/selectors.ts` 
 
 ## Known gaps / decisions
 - Selectors and API field names are from memory of claude.ai, not yet confirmed live (see Verification).
-- Jump scrolls upward in steps; it doesn't yet use the API index to jump proportionally.
 - "Chat unavailable" is set from a 403/404 on load; it isn't re-checked in the background.
 - Branch status only shows after you try to jump to a pin.
 
