@@ -11,15 +11,16 @@ import {
   type ApiMessage,
   type Conversation,
 } from '../shared/conversation';
-import { getChatPins, PIN_PREFIX, removePin, renameChatInPins, savePin, upsertChat } from '../shared/storage';
+import { getChatPins, PIN_PREFIX, removePin, renameChatInPins, replacePin, savePin, upsertChat } from '../shared/storage';
 import { DEFAULT_SETTINGS, getSettings, onSettingsChanged, type Settings } from '../shared/settings';
 import { pinStatus, STATUS_TEXT, type PinStatus } from '../shared/status';
 import { JUMP_FAILURE_TEXT, type JumpResult, type Pin, type PinStatusReport, type ToBackground, type ToContent } from '../shared/types';
 import { contextWindowFor, estimateTokens, parseUsage, type UsageWindow } from '../shared/usage';
 import { chatIdFromPath, excerptOf, formatDate, markdownToPlain, sleep, textHash, titleFromMarkdown, titleFromText } from '../shared/util';
+import { syncActionButtons } from './actionButton';
 import { Gauge, MarkerTrack, type Marker } from './extras';
 import { estimateY, scrollTopFor, type Anchor } from './jumpmath';
-import { mapDomToApi } from './mapping';
+import { cleanDomText, mapDomToApi, textsMatch } from './mapping';
 import { Overlay } from './overlay';
 
 interface MsgInfo {
@@ -84,9 +85,9 @@ const isStreamingEl = (el: Element) => el.getAttribute(DOM.streamingAttr) === 't
 function domTextOf(el: Element): string {
   for (const sel of DOM.assistantBody) {
     const body = el.matches(sel) ? el : el.querySelector(sel);
-    if (body) return (body as HTMLElement).innerText ?? body.textContent ?? '';
+    if (body) return cleanDomText((body as HTMLElement).innerText ?? body.textContent ?? '');
   }
-  return (el as HTMLElement).innerText ?? el.textContent ?? '';
+  return cleanDomText((el as HTMLElement).innerText ?? el.textContent ?? '');
 }
 
 function scrollerFor(el: Element): Element {
@@ -246,6 +247,11 @@ function report(status: Record<string, PinStatus>): void {
 
 function renderPinned(): void {
   overlay.setPinned(state.entries.filter((e) => pinFor(e.info)).map((e) => e.el));
+  syncActionButtons(
+    settings.actionButton && state.chatId ? state.entries.map((e) => ({ el: e.el, pinned: !!pinFor(e.info) })) : null,
+    activeSelector,
+    (el) => void togglePin(el),
+  );
   const status = statuses();
   const items = [...state.pins]
     .sort((a, b) => b.messageIndex - a.messageIndex)
@@ -325,12 +331,21 @@ function entryNearestCenter(): Entry | undefined {
 let jumpToken = 0;
 
 function findPinned(pin: Pin): Element | undefined {
-  return (state.entries.find((e) => e.info.id === pin.id) ?? state.entries.find((e) => e.info.domHash === pin.textHash))?.el;
+  const exact = state.entries.find((e) => e.info.id === pin.id) ?? state.entries.find((e) => e.info.domHash === pin.textHash);
+  if (exact) return exact.el;
+  // Text-only pins: the rendered text may have shifted slightly (thinking summary expanded,
+  // label changes), so fall back to a fuzzy text match.
+  if (pin.mode !== 'dom') return undefined;
+  const text = cleanDomText(pin.markdown ?? pin.excerpt);
+  return state.entries.find((e) => textsMatch(e.info.domText, text))?.el;
 }
 
 function land(el: Element): JumpResult {
-  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  setTimeout(() => overlay.flash(el), 350);
+  // Smooth scrolling across a 200-message chat is slow; jump instantly when it's far away.
+  const r = el.getBoundingClientRect();
+  const far = r.bottom < -innerHeight * 2 || r.top > innerHeight * 3;
+  el.scrollIntoView({ block: 'center', behavior: far ? 'auto' : 'smooth' });
+  setTimeout(() => overlay.flash(el), far ? 60 : 350);
   return { ok: true };
 }
 
@@ -456,6 +471,37 @@ function setConversation(conv: Conversation): void {
   if (state.pins.length) void renameChatInPins(conv.chatId, conv.name).catch(() => undefined);
   refreshEntries();
   updateGauge();
+  void upgradeTextPins(conv);
+}
+
+/**
+ * Pins saved in text-only mode (when the page couldn't be matched to the chat data) get
+ * their message id once the data is here, so later jumps don't depend on page text.
+ */
+async function upgradeTextPins(conv: Conversation): Promise<void> {
+  const textPins = state.pins.filter((p) => p.mode === 'dom');
+  if (!textPins.length) return;
+  const assistants = conv.messages.filter((m) => m.sender === 'assistant');
+  const taken = new Set(state.pins.filter((p) => p.mode === 'api').map((p) => p.id));
+  for (const pin of textPins) {
+    if (state.chatId !== conv.chatId) return;
+    const text = pin.markdown ?? pin.excerpt;
+    const hits = assistants.filter((m) => !taken.has(m.uuid) && textsMatch(text, m.text));
+    // Prefer the branch being shown; give up when it's ambiguous.
+    const onBranch = hits.filter((m) => state.branchPos.has(m.uuid));
+    const msg = onBranch.length === 1 ? onBranch[0] : hits.length === 1 ? hits[0] : undefined;
+    if (!msg) continue;
+    taken.add(msg.uuid);
+    await replacePin(conv.chatId, pin.id, {
+      ...pin,
+      id: msg.uuid,
+      mode: 'api',
+      messageIndex: msg.index,
+      markdown: msg.text,
+      title: pin.customTitle ? pin.title : titleFromMarkdown(msg.text),
+      excerpt: excerptOf(markdownToPlain(msg.text)),
+    });
+  }
 }
 
 // ---------- usage + context gauge ----------

@@ -2,7 +2,9 @@
 // claude.ai tab and the side panel see changes immediately.
 
 export interface Settings {
-  /** 📌 button when hovering a response (pinning still works with Alt+P). */
+  /** 📌 in each response's action row, next to Copy / 👍 / 👎. */
+  actionButton: boolean;
+  /** Floating 📌 when hovering a response (pinning still works with Alt+P). */
   hoverButton: boolean;
   /** WhatsApp-style bar under the chat header. */
   pinnedBar: boolean;
@@ -17,7 +19,8 @@ export interface Settings {
 export const SETTINGS_KEY = 'settings';
 
 export const DEFAULT_SETTINGS: Settings = {
-  hoverButton: true,
+  actionButton: true,
+  hoverButton: false,
   pinnedBar: true,
   scrollMarkers: true,
   gauge: true,
@@ -25,7 +28,8 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 export const SETTING_LABELS: { key: keyof Settings; label: string; hint: string }[] = [
-  { key: 'hoverButton', label: 'Pin button on hover', hint: 'Alt+P still pins when this is off' },
+  { key: 'actionButton', label: 'Pin button under responses', hint: 'Next to Copy, 👍 and 👎' },
+  { key: 'hoverButton', label: 'Floating pin button on hover', hint: 'Alt+P pins either way' },
   { key: 'pinnedBar', label: 'Pinned bar', hint: 'Bar under the chat title, like WhatsApp' },
   { key: 'scrollMarkers', label: 'Scrollbar markers', hint: 'A tick per pin along the scrollbar' },
   { key: 'gauge', label: 'Usage & context gauge', hint: 'Small pill above the reply box' },

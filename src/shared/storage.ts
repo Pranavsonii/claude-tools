@@ -52,6 +52,16 @@ export function removePin(chatId: string, pinId: string): Promise<void> {
   });
 }
 
+/** Swap one pin for another (e.g. upgrading a text-only pin to its message id) in one write. */
+export function replacePin(chatId: string, oldId: string, pin: Pin): Promise<void> {
+  return serial(async () => {
+    const pins = (await getChatPins(chatId)).filter((p) => p.id !== oldId && p.id !== pin.id);
+    pins.push(pin);
+    pins.sort((a, b) => a.messageIndex - b.messageIndex);
+    await writeChatPins(chatId, pins);
+  });
+}
+
 export function updatePin(chatId: string, pinId: string, patch: Partial<Pin>): Promise<void> {
   return serial(async () => {
     const pins = await getChatPins(chatId);

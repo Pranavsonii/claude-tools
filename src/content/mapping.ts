@@ -1,6 +1,7 @@
 // Pure logic: line up rendered assistant responses (DOM) with assistant messages from the API.
 
-import { normalize } from '../shared/util';
+import { DOM } from '../selectors';
+import { markdownToPlain, normalize } from '../shared/util';
 
 const words = (text: string, n: number): string[] =>
   normalize(text)
@@ -9,14 +10,34 @@ const words = (text: string, n: number): string[] =>
     .filter((w) => w.length > 1)
     .slice(0, n);
 
-/** Loose check that rendered text (DOM) and Markdown (API) are the same response. */
+const bigrams = (ws: string[]): string[] => ws.slice(1).map((w, i) => `${ws[i]} ${w}`);
+
+/** Remove screen-reader-only prefixes claude.ai adds to a response's rendered text. */
+export function cleanDomText(text: string): string {
+  let t = text;
+  for (const re of DOM.hiddenPrefixes) t = t.replace(re, '');
+  return t;
+}
+
+/**
+ * Loose check that rendered text (DOM) and Markdown (API) are the same response.
+ *
+ * The rendered text can carry extra text *before* the answer — a thinking summary, tool-use
+ * notes, hidden labels — so instead of comparing the two starts, look for the answer's
+ * opening word pairs anywhere in the first ~250 rendered words.
+ */
 export function textsMatch(domText: string, markdown: string): boolean {
-  const dom = words(domText, 12);
-  if (!dom.length) return false;
-  const api = new Set(words(markdown, 60));
-  if (!api.size) return false;
-  const hits = dom.filter((w) => api.has(w)).length;
-  return hits / dom.length >= 0.6;
+  const head = words(markdownToPlain(markdown), 14);
+  if (!head.length) return false;
+  const dom = words(cleanDomText(domText), 250);
+  if (head.length < 3) {
+    // Very short answer: require it to appear as a phrase.
+    return ` ${dom.join(' ')} `.includes(` ${head.join(' ')} `);
+  }
+  const domPairs = new Set(bigrams(dom));
+  const pairs = bigrams(head);
+  const hits = pairs.filter((p) => domPairs.has(p)).length;
+  return hits / pairs.length >= 0.6;
 }
 
 /**

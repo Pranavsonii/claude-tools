@@ -128,3 +128,19 @@ describe('util', () => {
     expect(chatIdFromUrl('https://claude.ai/new')).toBeNull();
   });
 });
+
+describe('textsMatch with extra rendered text', () => {
+  const md = 'Do flags pehle: Salary "₹2L – ₹2.5L" dikh raha hai, jo shayad monthly hai. Confirm karo.';
+  it('ignores the hidden label and a thinking summary before the answer', () => {
+    const dom = 'Claude responded: Do flags pehle:\nChecking the posted salary range for a likely error.\nDo flags pehle: Salary "₹2L – ₹2.5L" dikh raha hai, jo shayad monthly hai. Confirm karo.';
+    expect(textsMatch(dom, md)).toBe(true);
+  });
+  it('still rejects a different answer that shares common words', () => {
+    const other = 'Claude responded: Salary range check karne ke liye pehle company ka size dekho aur role ka level.';
+    expect(textsMatch(other, md)).toBe(false);
+  });
+  it('handles very short answers as a phrase', () => {
+    expect(textsMatch('Claude responded: Haan, bilkul.', 'Haan, bilkul.')).toBe(true);
+    expect(textsMatch('Nahi yaar, abhi nahi', 'Haan, bilkul.')).toBe(false);
+  });
+});

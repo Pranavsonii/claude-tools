@@ -12,6 +12,16 @@ export const DOM = {
   chatHeader: 'header, [data-testid="chat-header"]',
   /** The message input; the usage / context gauge sits just above its box. */
   composer: ['div.ProseMirror[contenteditable="true"]', 'div[contenteditable="true"]', 'textarea'],
+  /**
+   * Text claude.ai puts at the start of a response for screen readers (visually hidden, but
+   * included in innerText). Stripped before matching, hashing and titles.
+   */
+  hiddenPrefixes: [/^\s*Claude responded:\s*/i],
+  /**
+   * The Copy button in a response's action row (copy / read aloud / 👍 / 👎); our pin button
+   * is added to the same row, after its last button.
+   */
+  actionCopyButton: ['[data-testid="action-bar-copy"]', 'button[aria-label="Copy"]', 'button[aria-label^="Copy" i]'],
   /** Headings used for auto titles when only the DOM is available. */
   headings: 'h1, h2, h3, h4',
 };

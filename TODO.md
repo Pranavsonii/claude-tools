@@ -25,6 +25,12 @@ when the API shape doesn't match. All selectors / endpoints live in `src/selecto
 - [~] No button on a response that is still streaming
 - [~] Follow SPA navigation between chats
 
+## 2a. Pin button in the response's action row
+- [~] 📌 after Copy / 👍 / 👎 in each response's row, borrowing the Copy button's styling; filled + orange when pinned
+- [~] Re-added when React re-renders the row; not shown while a response streams
+- [~] Setting "Pin button under responses" (on); floating hover button now off by default
+- [ ] Confirm `DOM.actionCopyButton` finds the Copy button on live claude.ai
+
 ## 2b. Pinned bar (WhatsApp-style)
 - [x] Bar under the chat header: latest pin first, click → jump, then shows the previous pin
 - [x] Segment indicator on the left + "n of N"; list button opens all pins in this chat
@@ -57,6 +63,13 @@ when the API shape doesn't match. All selectors / endpoints live in `src/selecto
 - [~] Map pins to DOM by message UUID, fall back to text hash
 - [~] Estimate the target's scroll position from rendered messages and go straight there, re-estimating as older messages load (DOM-only mode: two screens per step); 10s timeout message
 - [~] "On another branch" vs "not found" when a pin isn't on the shown branch
+
+## 4b. Long-chat fix (Dec 14)
+- [x] Cause: rendered text included a hidden "Claude responded:" label and the thinking summary, so responses didn't match the chat data; pins fell back to text-only and the jump scrolled to the top and gave up
+- [~] Matching looks for the answer's opening word pairs within the first ~250 rendered words; hidden label stripped
+- [~] Existing text-only pins are upgraded to their message id when the chat data loads (title/excerpt refreshed unless renamed)
+- [~] Text-only pins also found by fuzzy text match; far jumps scroll instantly instead of smoothly
+- [ ] Re-test: the "Do flags pehle" pin in the 200-message chat
 
 ## 5. Side panel — "All pins"
 - [~] Grouped by chat title, "chat unavailable" label
