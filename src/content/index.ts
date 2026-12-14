@@ -30,6 +30,7 @@ import { syncActionButtons } from './actionButton';
 import { TodoReview } from './todoReview';
 import { extractActions } from '../shared/actions';
 import { Gauge, MarkerTrack, type Marker } from './extras';
+import { applyFolds, emptyFold, expand, isFolded, loadFold, onFoldedActivate, saveFold, toggleAll, toggleOne, type FoldState } from './fold';
 import { estimateY, scrollTopFor, type Anchor } from './jumpmath';
 import { cleanDomText, mapDomToApi, textsMatch } from './mapping';
 import { Overlay } from './overlay';
@@ -76,6 +77,62 @@ const track = new MarkerTrack(overlay, (id) => void jumpWithToast(id));
 const gauge = new Gauge(overlay);
 const review = new TodoReview(overlay);
 
+// ---------- collapsed responses ----------
+
+let fold: FoldState = emptyFold();
+let foldChat: string | null = null;
+
+const isLatest = (e: Entry) => e === state.entries[state.entries.length - 1];
+const foldedEntry = (e: Entry) => settings.foldButtons && isFolded(fold, e.info.id, isLatest(e));
+
+function foldTitle(e: Entry): string {
+  const pin = pinFor(e.info);
+  if (pin) return pin.title;
+  return e.info.markdown ? titleFromMarkdown(e.info.markdown) : titleFromText(e.info.domText);
+}
+
+function setFold(next: FoldState): void {
+  fold = next;
+  if (state.chatId) void saveFold(state.chatId, fold);
+  renderPinned();
+  updateGauge();
+}
+
+function toggleFold(el: Element): void {
+  const e = entryFor(el);
+  if (!e) return;
+  const wasFolded = foldedEntry(e);
+  setFold(toggleOne(fold, e.info.id, isLatest(e)));
+  // Collapsing from the row at the bottom of a long answer: keep the summary line in view.
+  if (!wasFolded && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: 'center' });
+}
+
+function toggleFoldAll(): void {
+  if (!state.chatId || !settings.foldButtons) return;
+  const anchor = entryNearestCenter();
+  setFold(toggleAll(fold));
+  overlay.toast(fold.all ? 'Responses collapsed — click one to open it' : 'All responses expanded', 2000);
+  anchor?.el.scrollIntoView({ block: 'center' });
+}
+
+/** Open a collapsed response (before jumping to it). */
+function unfold(el: Element): void {
+  const e = entryFor(el);
+  if (e && foldedEntry(e)) setFold(expand(fold, e.info.id, isLatest(e)));
+}
+
+onFoldedActivate((el) => unfold(el));
+window.addEventListener(
+  'keydown',
+  (e) => {
+    if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.code !== 'KeyC' || !state.chatId || !settings.foldButtons) return;
+    e.preventDefault();
+    e.stopPropagation();
+    toggleFoldAll();
+  },
+  true,
+);
+
 // ---------- DOM helpers ----------
 
 let activeSelector = DOM.assistantMessage[0];
@@ -94,12 +151,25 @@ function assistantEls(): Element[] {
 
 const isStreamingEl = (el: Element) => el.getAttribute(DOM.streamingAttr) === 'true';
 
+/** Last text read while each response was visible (collapsed ones have no innerText). */
+const textCache = new WeakMap<Element, string>();
+
 function domTextOf(el: Element): string {
+  if (el.hasAttribute('data-claude-pins-fold')) {
+    const cached = textCache.get(el);
+    if (cached !== undefined) return cached;
+  }
+  let text: string | undefined;
   for (const sel of DOM.assistantBody) {
     const body = el.matches(sel) ? el : el.querySelector(sel);
-    if (body) return cleanDomText((body as HTMLElement).innerText ?? body.textContent ?? '');
+    if (body) {
+      text = cleanDomText((body as HTMLElement).innerText ?? body.textContent ?? '');
+      break;
+    }
   }
-  return cleanDomText((el as HTMLElement).innerText ?? el.textContent ?? '');
+  text ??= cleanDomText((el as HTMLElement).innerText ?? el.textContent ?? '');
+  textCache.set(el, text);
+  return text;
 }
 
 function scrollerFor(el: Element): Element {
@@ -258,13 +328,23 @@ function report(status: Record<string, PinStatus>): void {
 }
 
 function renderPinned(): void {
+  if (
+    applyFolds(
+      state.chatId && foldChat === state.chatId
+        ? state.entries.map((e) => ({ el: e.el, folded: foldedEntry(e), title: foldTitle(e), pinned: !!pinFor(e.info) }))
+        : [],
+    )
+  ) {
+    overlay.requestLayout();
+  }
   overlay.setPinned(state.entries.filter((e) => pinFor(e.info)).map((e) => e.el));
   syncActionButtons(
-    state.chatId ? state.entries.map((e) => ({ el: e.el, pinned: !!pinFor(e.info) })) : null,
+    state.chatId ? state.entries.map((e) => ({ el: e.el, pinned: !!pinFor(e.info), folded: foldedEntry(e) })) : null,
     activeSelector,
     {
       onPin: settings.actionButton ? (el) => void togglePin(el) : null,
       onTodos: settings.todoButton ? (el) => openTodoReview(el) : null,
+      onFold: settings.foldButtons ? (el) => toggleFold(el) : null,
     },
   );
   const status = statuses();
@@ -371,6 +451,7 @@ function markdownFromDom(el: Element): string {
 /** Review todos for a rendered response (`el`), or for a pin that isn't rendered right now. */
 function openTodoReview(el: Element | null, fromPin?: Pin): void {
   if (!state.chatId) return;
+  if (el) unfold(el); // its text has to be rendered to be read
   const entry = el ? entryFor(el) : undefined;
   const pin = fromPin ?? (entry ? pinFor(entry.info) : undefined);
   const markdown = entry?.info.markdown ?? (pin?.mode === 'api' ? pin.markdown : undefined) ?? (el ? markdownFromDom(el) : (pin?.markdown ?? ''));
@@ -435,6 +516,7 @@ function findPinned(pin: Findable): Element | undefined {
 }
 
 function land(el: Element): JumpResult {
+  unfold(el);
   // Smooth scrolling across a 200-message chat is slow; jump instantly when it's far away.
   const r = el.getBoundingClientRect();
   const far = r.bottom < -innerHeight * 2 || r.top > innerHeight * 3;
@@ -630,12 +712,13 @@ function composerRect(): DOMRect | null {
 }
 
 function updateGauge(): void {
-  if (!settings.gauge) return gauge.set({ usage: [] }, null);
+  const foldCtl = settings.foldButtons && state.chatId ? { all: fold.all, onToggle: toggleFoldAll } : null;
+  if (!settings.gauge && !foldCtl) return gauge.set({ usage: [] }, null);
   const context =
-    state.conv && state.chatId === state.conv.chatId
+    settings.gauge && state.conv && state.chatId === state.conv.chatId
       ? { used: estimateTokens(state.branch), window: contextWindowFor(state.conv.model) }
       : undefined;
-  gauge.set({ context, usage: state.usage }, composerRect);
+  gauge.set({ context, usage: settings.gauge ? state.usage : [] }, composerRect, foldCtl);
 }
 
 let usageInFlight = false;
@@ -745,6 +828,8 @@ async function onChatChange(chatId: string | null): Promise<void> {
   state.streaming = false;
   state.entries = [];
   state.pins = [];
+  fold = emptyFold();
+  foldChat = null;
   scroller = null;
   overlay.setPinned([]);
   overlay.setBar([], null);
@@ -755,9 +840,11 @@ async function onChatChange(chatId: string | null): Promise<void> {
   void refreshUsage();
   if (!chatId) return;
 
-  state.pins = await getChatPins(chatId);
+  [state.pins, fold] = await Promise.all([getChatPins(chatId), loadFold(chatId).catch(emptyFold)]);
   if (state.chatId !== chatId) return;
+  foldChat = chatId;
   renderPinned();
+  updateGauge();
   window.postMessage({ source: FROM_CONTENT, type: 'replay', chatId }, location.origin);
   dataTimer = window.setTimeout(() => {
     if (state.chatId === chatId && state.mode === 'pending') void fallbackFetch(chatId);

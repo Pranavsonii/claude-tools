@@ -100,6 +100,17 @@ const GAUGE_CSS = `
 .warn .ring .fg { stroke: #d9a440; }
 .high .ring .fg { stroke: #d6513e; }
 .high .val { color: #d6513e; }
+.gauge .gsegs { display: flex; align-items: center; gap: 8px; outline: none; }
+.gauge .gsegs:empty { display: none; }
+.gauge .gfold {
+  display: none; align-items: center; justify-content: center; width: 22px; height: 20px; margin-right: -4px;
+  border: 0; border-radius: 8px; background: none; color: inherit; cursor: pointer; padding: 0;
+}
+.gauge .gfold.show { display: flex; }
+.gauge .gsegs:not(:empty) + .gfold.show { border-left: 1px solid var(--border); border-radius: 0 8px 8px 0; padding-left: 4px; width: 26px; }
+.gauge .gfold:hover { color: var(--fg); }
+.gauge .gfold.on { color: ${ACCENT}; }
+.gauge .gfold:focus-visible { outline: 2px solid ${ACCENT}; outline-offset: 1px; }
 .gpop {
   position: fixed; display: none; min-width: 230px; padding: 10px 12px; box-sizing: border-box;
   border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--fg);
@@ -128,17 +139,39 @@ const ring = (pct: number) => {
   </svg>`;
 };
 
+export interface GaugeFold {
+  all: boolean;
+  onToggle: () => void;
+}
+
+const FOLD_ALL_ICON = (all: boolean) => `
+<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor"
+  stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  ${all ? '<path d="M7 9l5-5 5 5"/><path d="M7 15l5 5 5-5"/>' : '<path d="M7 4l5 5 5-5"/><path d="M7 20l5-5 5 5"/>'}
+</svg>`;
+
 export class Gauge {
   private pill = document.createElement('div');
+  private segs = document.createElement('span');
+  private foldBtn = document.createElement('button');
   private pop = document.createElement('div');
   private data: GaugeData = { usage: [] };
+  private fold: GaugeFold | null = null;
   private anchorFn: (() => DOMRect | null) | null = null;
   private open = false;
 
   constructor(private overlay: Overlay) {
     this.pill.className = 'gauge';
-    this.pill.tabIndex = 0;
-    this.pill.setAttribute('role', 'status');
+    this.segs.className = 'gsegs';
+    this.segs.tabIndex = 0;
+    this.segs.setAttribute('role', 'status');
+    this.foldBtn.type = 'button';
+    this.foldBtn.className = 'gfold';
+    this.foldBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.fold?.onToggle();
+    });
+    this.pill.append(this.segs, this.foldBtn);
     this.pop.className = 'gpop';
     overlay.mount(GAUGE_CSS, this.pill, this.pop);
     overlay.onLayout(() => this.layout());
@@ -149,15 +182,24 @@ export class Gauge {
       this.renderPop();
       this.overlay.requestLayout();
     };
-    this.pill.addEventListener('pointerenter', () => show(true));
-    this.pill.addEventListener('pointerleave', () => show(false));
-    this.pill.addEventListener('focus', () => show(true));
-    this.pill.addEventListener('blur', () => show(false));
+    // The usage card opens from the rings only, not from the collapse toggle.
+    this.segs.addEventListener('pointerenter', () => show(true));
+    this.segs.addEventListener('pointerleave', () => show(false));
+    this.segs.addEventListener('focus', () => show(true));
+    this.segs.addEventListener('blur', () => show(false));
   }
 
   /** `anchor` returns the reply box's rect; the pill sits just above its right edge. */
-  set(data: GaugeData, anchor: (() => DOMRect | null) | null): void {
+  set(data: GaugeData, anchor: (() => DOMRect | null) | null, fold: GaugeFold | null = null): void {
     this.data = data;
+    this.fold = fold;
+    this.foldBtn.classList.toggle('show', !!fold);
+    this.foldBtn.classList.toggle('on', !!fold?.all);
+    this.foldBtn.innerHTML = fold ? FOLD_ALL_ICON(fold.all) : '';
+    const label = fold?.all ? 'Expand all responses (Alt+C)' : 'Collapse all responses — show only questions (Alt+C)';
+    this.foldBtn.title = label;
+    this.foldBtn.setAttribute('aria-label', label);
+    this.foldBtn.setAttribute('aria-pressed', String(!!fold?.all));
     this.anchorFn = anchor;
     this.renderPill();
     if (this.open) this.renderPop();
@@ -178,13 +220,14 @@ export class Gauge {
       parts.push(`<span class="gseg ${level(primary.pct)}">${ring(primary.pct)}<span class="val">${Math.round(primary.pct)}%</span></span>`);
       aria.push(`${primary.label} usage ${Math.round(primary.pct)}%`);
     }
-    this.pill.innerHTML = parts.join('');
-    this.pill.setAttribute('aria-label', aria.join(', '));
-    this.pill.dataset.empty = parts.length ? '' : '1';
+    this.segs.innerHTML = parts.join('');
+    this.segs.setAttribute('aria-label', aria.join(', '));
+    this.segs.dataset.empty = parts.length ? '' : '1';
+    this.pill.dataset.empty = parts.length || this.fold ? '' : '1';
   }
 
   private renderPop(): void {
-    this.pop.classList.toggle('show', this.open && !this.pill.dataset.empty);
+    this.pop.classList.toggle('show', this.open && !this.segs.dataset.empty);
     if (!this.open) return;
     const rows: string[] = [];
     const { context, usage } = this.data;

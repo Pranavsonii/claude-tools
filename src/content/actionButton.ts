@@ -23,6 +23,12 @@ const TODO_ICON = `
   <path d="M13 7h7.5M13 17h7.5"/>
 </svg>`;
 
+const FOLD_ICON = (folded: boolean) => `
+<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" style="display:block" fill="none"
+  stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+  ${folded ? '<path d="M7 9l5 5 5-5"/><path d="M7 15l5 5 5-5" opacity=".45"/>' : '<path d="M7 15l5-5 5 5"/><path d="M7 9l5-5 5 5" opacity=".45"/>'}
+</svg>`;
+
 /**
  * The Copy button that belongs to this response: inside it, or in a container just around it
  * that holds no other response (claude.ai sometimes renders the row as a sibling).
@@ -43,6 +49,7 @@ function copyButtonFor(el: Element, responseSelector: string): HTMLElement | nul
 export interface ActionTarget {
   el: Element;
   pinned: boolean;
+  folded: boolean;
 }
 
 export interface ActionHandlers {
@@ -50,9 +57,11 @@ export interface ActionHandlers {
   onPin: ((el: Element) => void) | null;
   /** null = no todo button. */
   onTodos: ((el: Element) => void) | null;
+  /** null = no collapse button. */
+  onFold: ((el: Element) => void) | null;
 }
 
-function makeButton(kind: 'pin' | 'todo', copy: HTMLElement, handler: (el: Element) => void): HTMLButtonElement {
+function makeButton(kind: 'pin' | 'todo' | 'fold', copy: HTMLElement, handler: (el: Element) => void): HTMLButtonElement {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.setAttribute(ATTR, kind);
@@ -74,14 +83,15 @@ function makeButton(kind: 'pin' | 'todo', copy: HTMLElement, handler: (el: Eleme
 
 /** Add / update / remove the row buttons. */
 export function syncActionButtons(targets: ActionTarget[] | null, responseSelector: string, handlers: ActionHandlers): void {
-  if (!targets || (!handlers.onPin && !handlers.onTodos)) {
+  if (!targets || (!handlers.onPin && !handlers.onTodos && !handlers.onFold)) {
     document.querySelectorAll(`[${ATTR}]`).forEach((b) => b.remove());
     return;
   }
   if (!handlers.onPin) document.querySelectorAll(`[${ATTR}="pin"]`).forEach((b) => b.remove());
   if (!handlers.onTodos) document.querySelectorAll(`[${ATTR}="todo"]`).forEach((b) => b.remove());
+  if (!handlers.onFold) document.querySelectorAll(`[${ATTR}="fold"]`).forEach((b) => b.remove());
 
-  for (const { el, pinned } of targets) {
+  for (const { el, pinned, folded } of targets) {
     const copy = copyButtonFor(el, responseSelector);
     if (!copy) continue;
     // If each action is wrapped (e.g. for a tooltip), the row is further up.
@@ -121,6 +131,25 @@ export function syncActionButtons(targets: ActionTarget[] | null, responseSelect
         anchor.after(todo);
       }
       ownerOf.set(todo, el);
+      anchor = todo;
+    }
+
+    if (handlers.onFold) {
+      let fold = row.querySelector<HTMLButtonElement>(`:scope > [${ATTR}="fold"]`);
+      if (!fold) {
+        fold = makeButton('fold', copy, handlers.onFold);
+        anchor.after(fold);
+      }
+      ownerOf.set(fold, el);
+      const state = folded ? 'on' : 'off';
+      if (fold.dataset.state !== state) {
+        fold.dataset.state = state;
+        fold.innerHTML = FOLD_ICON(folded);
+        const label = folded ? 'Expand response' : 'Collapse response';
+        fold.title = label;
+        fold.setAttribute('aria-label', label);
+        fold.setAttribute('aria-expanded', String(!folded));
+      }
     }
   }
 }

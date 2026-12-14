@@ -83,6 +83,13 @@ when the API shape doesn't match. All selectors / endpoints live in `src/selecto
 - [~] Setting "Todo button under responses"
 - [x] Branding: "Created by Pranav Soni · pranavsoni.dev" footer in the side panel; manifest description + homepage_url
 
+## 5c. Collapse responses (Dec 14)
+- [~] Collapse button in each action row (next to 📌 ☑); collapsed response shows a one-line summary (pin title or first line), orange edge if pinned; click / Enter expands
+- [~] Collapse-all toggle in the gauge pill + Alt+C: questions + summary lines only; newest response stays open
+- [~] Remembered per chat (`fold:<chatId>`); jumps (pins, todos, bar, markers) expand the target first
+- [~] Setting "Collapse responses"
+- [x] Collapsed responses keep their last-read text, so pin matching doesn't break while they're hidden
+
 ## 6. Search
 - [~] Instant filter over title + excerpt
 
@@ -106,6 +113,7 @@ when the API shape doesn't match. All selectors / endpoints live in `src/selecto
 - [ ] Pins survive a browser restart
 - [ ] Regenerate a pinned response → old pin reports "other branch", no crash
 - [ ] Two claude.ai tabs stay in sync
+- [ ] Collapse-all in a 200-message chat; Alt+C; jump to a pin inside a collapsed response
 - [ ] ☑ appears next to 📌 in the action row; review card saves; ↗ in Todos jumps to the right response
 
 ## How to load
