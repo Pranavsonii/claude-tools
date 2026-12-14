@@ -1,3 +1,5 @@
+import type { PinStatus } from './status';
+
 export type PinMode = 'api' | 'dom';
 
 export interface Pin {
@@ -35,10 +37,20 @@ export type JumpResult = { ok: true } | { ok: false; reason: JumpFailure };
 export type ToContent =
   | { type: 'jump'; pinId: string }
   | { type: 'toggle-pin-center' }
-  | { type: 'step-pin'; dir: 1 | -1 };
+  | { type: 'step-pin'; dir: 1 | -1 }
+  | { type: 'get-pin-status' };
+
+/** Pin statuses for the chat open in a tab (content script → side panel). */
+export interface PinStatusReport {
+  type: 'pin-status';
+  chatId: string | null;
+  statuses: Record<string, PinStatus>;
+}
 
 /** Messages sent to the background service worker. */
-export type ToBackground = { type: 'consume-pending-jump'; chatId: string };
+export type ToBackground =
+  | { type: 'consume-pending-jump'; chatId: string }
+  | { type: 'badge'; count: number };
 
 /** Messages the background sends to the side panel over its port. */
 export type ToPanel = { type: 'close' };

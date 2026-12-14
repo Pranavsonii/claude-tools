@@ -16,6 +16,7 @@ import { FROM_CONTENT, FROM_MAIN, type ContentEvent, type MainEvent, type MainPa
   const cache = new Map<string, Extract<MainEvent, { type: 'conversation' }>>();
   const CACHE_MAX = 5;
   let lastOrg: string | undefined;
+  let lastUsage: unknown;
 
   const urlOf = (input: RequestInfo | URL): string =>
     typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -45,6 +46,16 @@ import { FROM_CONTENT, FROM_MAIN, type ContentEvent, type MainEvent, type MainPa
       cache.set(ev.chatId, ev);
       if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value as string);
       window.postMessage(ev, location.origin);
+      return;
+    }
+
+    if (method === 'GET' && res.ok && API.usagePath.test(url)) {
+      try {
+        lastUsage = await res.clone().json();
+        post({ type: 'usage', data: lastUsage });
+      } catch {
+        /* not JSON */
+      }
       return;
     }
 
@@ -83,6 +94,7 @@ import { FROM_CONTENT, FROM_MAIN, type ContentEvent, type MainEvent, type MainPa
     if (e.source !== window || e.data?.source !== FROM_CONTENT) return;
     if (e.data.type === 'replay') {
       if (lastOrg) post({ type: 'org', orgId: lastOrg });
+      if (lastUsage !== undefined) post({ type: 'usage', data: lastUsage });
       const hit = cache.get(e.data.chatId);
       if (hit) window.postMessage(hit, location.origin);
     }

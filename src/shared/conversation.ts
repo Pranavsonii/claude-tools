@@ -14,6 +14,7 @@ export interface Conversation {
   orgId?: string;
   name: string;
   leafUuid?: string;
+  model?: string;
   messages: ApiMessage[];
   byUuid: Map<string, ApiMessage>;
 }
@@ -63,7 +64,9 @@ export function parseConversation(raw: unknown, chatId: string, orgId?: string):
 
   const leaf = raw[f.leaf];
   const name = raw[f.name];
+  const model = raw[f.model];
   return {
+    model: typeof model === 'string' ? model : undefined,
     chatId,
     orgId,
     name: typeof name === 'string' && name.trim() ? name.trim() : 'Untitled chat',

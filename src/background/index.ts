@@ -48,7 +48,17 @@ chrome.commands.onCommand.addListener((command, tab) => {
 // Cross-chat jump: the side panel stores { chatId, pinId } in storage.session and navigates;
 // the content script in the freshly loaded chat asks for it here (content scripts can't read
 // storage.session by default).
-chrome.runtime.onMessage.addListener((msg: ToBackground, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg: ToBackground, sender, sendResponse) => {
+  if (msg.type === 'badge') {
+    // Pin count for the chat open in that tab, on the toolbar icon.
+    const tabId = sender.tab?.id;
+    if (tabId !== undefined) {
+      void chrome.action.setBadgeText({ tabId, text: msg.count ? String(msg.count) : '' }).catch(() => undefined);
+      void chrome.action.setBadgeBackgroundColor({ tabId, color: '#d97757' }).catch(() => undefined);
+      void chrome.action.setBadgeTextColor?.({ tabId, color: '#ffffff' })?.catch(() => undefined);
+    }
+    return false;
+  }
   if (msg.type !== 'consume-pending-jump') return false;
   void (async () => {
     const { pendingJump } = (await chrome.storage.session.get('pendingJump')) as { pendingJump?: PendingJump };

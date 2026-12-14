@@ -2,7 +2,7 @@
 // so re-renders can't wipe or duplicate it. Positions are recomputed from the target
 // elements on scroll / resize / hover.
 
-const ACCENT = '#d97757';
+export const ACCENT = '#d97757';
 
 const PIN_SVG = (filled: boolean) => `
 <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
@@ -71,6 +71,7 @@ const CSS = `
 }
 .pop button:hover { background: var(--hover); }
 .pop button.on { background: var(--hover); }
+.dim { opacity: .55; }
 .pop .t { font-size: 14px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pop .d { flex: none; font-size: 12px; color: var(--muted); }
 .layer.light { --bg: #fff; --fg: #3d3d3a; --border: rgba(0,0,0,.12); --toast-bg: #2b2a27; --toast-fg: #f5f4ee;
@@ -93,6 +94,8 @@ export interface BarItem {
   id: string;
   title: string;
   date: string;
+  /** Problem with this pin (e.g. "On another branch"); shown instead of being hidden. */
+  note?: string;
 }
 
 export interface OverlayCallbacks {
@@ -124,6 +127,7 @@ export class Overlay {
   private pop = document.createElement('div');
   private barItems: BarItem[] = [];
   private barActive = 0;
+  private layoutHooks: (() => void)[] = [];
   private barFrameFn: (() => { top: number; left: number; width: number } | null) | null = null;
 
   constructor(private cb: OverlayCallbacks) {
@@ -232,8 +236,10 @@ export class Overlay {
     const item = this.barItems[this.barActive];
     this.bar.classList.toggle('show', n > 0);
     if (!item) return;
-    this.barLabel.textContent = n > 1 ? `Pinned · ${this.barActive + 1} of ${n}` : 'Pinned';
+    const label = n > 1 ? `Pinned · ${this.barActive + 1} of ${n}` : 'Pinned';
+    this.barLabel.textContent = item.note ? `${label} · ${item.note}` : label;
     this.barTitle.textContent = item.title;
+    this.barTitle.classList.toggle('dim', !!item.note);
     this.barMain.title = n > 1 ? 'Jump to this pin (click again for the previous one)' : 'Jump to this pin';
 
     const segCount = Math.min(n, MAX_SEGS);
@@ -261,7 +267,8 @@ export class Overlay {
         t.textContent = item.title;
         const d = document.createElement('span');
         d.className = 'd';
-        d.textContent = item.date;
+        d.textContent = item.note ?? item.date;
+        if (item.note) t.classList.add('dim');
         b.append(t, d);
         b.addEventListener('click', () => {
           this.barActive = i;
@@ -280,6 +287,23 @@ export class Overlay {
     this.pop.classList.toggle('show', show);
     this.barList.setAttribute('aria-expanded', String(show));
     if (show) this.renderPop();
+    this.schedule();
+  }
+
+  /** Add another component (with its own CSS) to the shared shadow root and theme. */
+  mount(css: string, ...els: HTMLElement[]): void {
+    const style = document.createElement('style');
+    style.textContent = css;
+    this.root.append(style);
+    this.layer.append(...els);
+  }
+
+  /** Run `fn` on every layout pass (scroll, resize, hover, data changes). */
+  onLayout(fn: () => void): void {
+    this.layoutHooks.push(fn);
+  }
+
+  requestLayout(): void {
     this.schedule();
   }
 
@@ -372,6 +396,7 @@ export class Overlay {
       this.bar.classList.remove('show');
       this.pop.classList.remove('show');
     }
+    for (const fn of this.layoutHooks) fn();
   }
 
   private updateTheme(): void {

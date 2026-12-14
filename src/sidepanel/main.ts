@@ -1,6 +1,16 @@
 import { URLS } from '../selectors';
 import { CHATS_KEY, getAllPins, getChats, PIN_PREFIX, removePin, updatePin } from '../shared/storage';
-import { JUMP_FAILURE_TEXT, type ChatMeta, type JumpResult, type PendingJump, type Pin, type ToContent, type ToPanel } from '../shared/types';
+import { STATUS_TEXT, type PinStatus } from '../shared/status';
+import {
+  JUMP_FAILURE_TEXT,
+  type ChatMeta,
+  type JumpResult,
+  type PendingJump,
+  type Pin,
+  type PinStatusReport,
+  type ToContent,
+  type ToPanel,
+} from '../shared/types';
 import { chatIdFromUrl, formatDate } from '../shared/util';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -19,6 +29,8 @@ const ui = {
   /** Per-pin message from the last failed jump. */
   flags: new Map<string, string>(),
   renaming: null as string | null,
+  /** Live pin statuses reported by the open chat's tab. */
+  status: { chatId: null as string | null, map: {} as Record<string, PinStatus> },
 };
 
 // ---------- data ----------
@@ -29,6 +41,18 @@ async function loadData(): Promise<void> {
 
 async function loadTab(): Promise<void> {
   [ui.tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const tabId = ui.tab?.id;
+  if (tabId === undefined || !currentChatId()) return;
+  try {
+    const rep = await chrome.tabs.sendMessage<ToContent, PinStatusReport>(tabId, { type: 'get-pin-status' });
+    if (rep) ui.status = { chatId: rep.chatId, map: rep.statuses };
+  } catch {
+    /* content script not ready yet; it reports when it is */
+  }
+}
+
+function statusOf(pin: Pin): PinStatus {
+  return ui.status.chatId === pin.chatId ? (ui.status.map[pin.id] ?? 'unknown') : 'unknown';
 }
 
 const currentChatId = () => chatIdFromUrl(ui.tab?.url);
@@ -147,8 +171,11 @@ function pinItem(pin: Pin): HTMLLIElement {
   );
 
   const meta = el('div', { className: 'meta' }, `Pinned ${formatDate(pin.createdAt)}`);
-  const flag = ui.flags.get(pin.id);
+  const st = statusOf(pin);
+  const stale = st === 'other-branch' || st === 'missing';
+  const flag = stale ? STATUS_TEXT[st] : ui.flags.get(pin.id);
   if (flag) meta.append(el('span', { className: 'flag', textContent: flag }));
+  if (stale) li.classList.add('stale');
 
   li.append(title, actions, el('div', { className: 'excerpt', textContent: pin.excerpt }), meta);
   return li;
@@ -210,6 +237,13 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 const refreshTab = () => void loadTab().then(render);
+
+// The open chat's tab reports pin statuses whenever its conversation data changes.
+chrome.runtime.onMessage.addListener((msg: PinStatusReport, sender) => {
+  if (msg?.type !== 'pin-status' || sender.tab?.id !== ui.tab?.id) return;
+  ui.status = { chatId: msg.chatId, map: msg.statuses };
+  render();
+});
 chrome.tabs.onActivated.addListener(refreshTab);
 chrome.tabs.onUpdated.addListener((_id, info, tab) => {
   if (tab.active && (info.url || info.status === 'complete')) refreshTab();

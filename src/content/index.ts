@@ -1,18 +1,22 @@
 // Isolated-world content script: owns per-tab state, maps API messages to DOM responses,
 // draws the pin UI, and performs jumps.
 
-import { DOM, URLS } from '../selectors';
+import { API, DOM, URLS } from '../selectors';
 import { FROM_CONTENT, FROM_MAIN, type MainEvent } from '../shared/bridge';
 import {
   branchPath,
   fetchConversation,
   parseConversation,
+  resolveOrgId,
   type ApiMessage,
   type Conversation,
 } from '../shared/conversation';
 import { getChatPins, PIN_PREFIX, removePin, renameChatInPins, savePin, upsertChat } from '../shared/storage';
-import { JUMP_FAILURE_TEXT, type JumpResult, type Pin, type ToBackground, type ToContent } from '../shared/types';
+import { pinStatus, STATUS_TEXT, type PinStatus } from '../shared/status';
+import { JUMP_FAILURE_TEXT, type JumpResult, type Pin, type PinStatusReport, type ToBackground, type ToContent } from '../shared/types';
+import { contextWindowFor, estimateTokens, parseUsage, type UsageWindow } from '../shared/usage';
 import { chatIdFromPath, excerptOf, formatDate, markdownToPlain, sleep, textHash, titleFromMarkdown, titleFromText } from '../shared/util';
+import { Gauge, MarkerTrack, type Marker } from './extras';
 import { estimateY, scrollTopFor, type Anchor } from './jumpmath';
 import { mapDomToApi } from './mapping';
 import { Overlay } from './overlay';
@@ -46,12 +50,16 @@ const state = {
   entries: [] as Entry[],
   streaming: false,
   convVersion: 0,
+  usage: [] as UsageWindow[],
+  usageAt: 0,
 };
 
 const overlay = new Overlay({
   onToggle: (el) => void togglePin(el),
   onBarJump: (id) => void jumpWithToast(id),
 });
+const track = new MarkerTrack(overlay, (id) => void jumpWithToast(id));
+const gauge = new Gauge(overlay);
 
 // ---------- DOM helpers ----------
 
@@ -153,16 +161,29 @@ function headerBottom(r: DOMRect): number {
   return top;
 }
 
-let headerCache = { at: 0, key: '', top: 0 };
-function barFrame(): { top: number; left: number; width: number } | null {
+/** The chat's scroll area (cached until it leaves the DOM). */
+function chatScroller(): Element | null {
   if (!scroller?.isConnected) {
     const first = state.entries[0]?.el ?? assistantEls()[0];
     if (!first) return null;
     scroller = scrollerFor(first);
   }
-  const whole = scroller === document.scrollingElement || scroller === document.documentElement;
-  const r = whole ? new DOMRect(0, 0, innerWidth, innerHeight) : scroller.getBoundingClientRect();
-  if (!r.width) return null;
+  return scroller;
+}
+
+const isWhole = (el: Element) => el === document.scrollingElement || el === document.documentElement;
+
+function scrollerRect(): DOMRect | null {
+  const sc = chatScroller();
+  if (!sc) return null;
+  const r = isWhole(sc) ? new DOMRect(0, 0, innerWidth, innerHeight) : sc.getBoundingClientRect();
+  return r.width ? r : null;
+}
+
+let headerCache = { at: 0, key: '', top: 0 };
+function barFrame(): { top: number; left: number; width: number } | null {
+  const r = scrollerRect();
+  if (!r) return null;
   // Layout probing is cheap but not free: reuse it while the chat area hasn't moved.
   const key = `${r.top}|${r.left}|${r.width}`;
   if (key !== headerCache.key || Date.now() - headerCache.at > 1000) {
@@ -176,12 +197,64 @@ function pinFor(info: MsgInfo): Pin | undefined {
   return state.pins.find((p) => p.id === info.id) ?? state.pins.find((p) => p.textHash === info.domHash);
 }
 
+function statuses(): Record<string, PinStatus> {
+  const out: Record<string, PinStatus> = {};
+  for (const p of state.pins) out[p.id] = pinStatus(p, state.conv, state.branchPos);
+  return out;
+}
+
+/** Where each findable pin sits along the scrollbar, 0…1. */
+function markers(status: Record<string, PinStatus>): Marker[] {
+  const sc = chatScroller();
+  if (!sc || !state.pins.length) return [];
+  const height = sc.scrollHeight;
+  if (!height) return [];
+  const originTop = isWhole(sc) ? 0 : sc.getBoundingClientRect().top;
+  let anchors: Anchor[] | null = null;
+  const out: Marker[] = [];
+  for (const p of state.pins) {
+    if (status[p.id] === 'other-branch' || status[p.id] === 'missing') continue;
+    let y: number | null = null;
+    const el = findPinned(p);
+    if (el) y = el.getBoundingClientRect().top - originTop + sc.scrollTop;
+    else if (p.mode === 'api' && state.branchPos.has(p.id)) {
+      anchors ??= anchorsIn(sc);
+      y = estimateY(anchors, state.branchPos.get(p.id)!);
+    }
+    if (y !== null) out.push({ id: p.id, title: p.title, frac: Math.min(1, Math.max(0, y / height)) });
+  }
+  return out.sort((a, b) => a.frac - b.frac);
+}
+
+let lastBadge = -1;
+let lastReport = '';
+function report(status: Record<string, PinStatus>): void {
+  const count = state.chatId ? state.pins.length : 0;
+  if (count !== lastBadge) {
+    lastBadge = count;
+    chrome.runtime.sendMessage({ type: 'badge', count } satisfies ToBackground).catch(() => undefined);
+  }
+  const msg: PinStatusReport = { type: 'pin-status', chatId: state.chatId, statuses: status };
+  const key = JSON.stringify(msg);
+  if (key !== lastReport) {
+    lastReport = key;
+    chrome.runtime.sendMessage(msg).catch(() => undefined);
+  }
+}
+
 function renderPinned(): void {
   overlay.setPinned(state.entries.filter((e) => pinFor(e.info)).map((e) => e.el));
+  const status = statuses();
   const items = [...state.pins]
     .sort((a, b) => b.messageIndex - a.messageIndex)
-    .map((p) => ({ id: p.id, title: p.title, date: formatDate(p.createdAt) }));
+    .map((p) => {
+      const st = status[p.id];
+      const note = st === 'other-branch' || st === 'missing' ? STATUS_TEXT[st] : undefined;
+      return { id: p.id, title: p.title, date: formatDate(p.createdAt), note };
+    });
   overlay.setBar(items, state.chatId ? barFrame : null);
+  track.set(state.chatId ? markers(status) : [], scrollerRect);
+  report(status);
   const hov = overlay.hoveredElement;
   if (hov) {
     const entry = state.entries.find((e) => e.el === hov);
@@ -380,7 +453,74 @@ function setConversation(conv: Conversation): void {
   void upsertChat({ chatId: conv.chatId, title: conv.name, orgId: state.orgId, unavailable: false }).catch(() => undefined);
   if (state.pins.length) void renameChatInPins(conv.chatId, conv.name).catch(() => undefined);
   refreshEntries();
+  updateGauge();
 }
+
+// ---------- usage + context gauge ----------
+
+let composerCache = { at: 0, rect: null as DOMRect | null };
+/** The reply box: walk up from the editor to the first wide, bordered / shadowed container. */
+function composerRect(): DOMRect | null {
+  if (Date.now() - composerCache.at < 300) return composerCache.rect;
+  let editor: Element | null = null;
+  for (const sel of DOM.composer) if ((editor = document.querySelector(sel))) break;
+  let rect: DOMRect | null = null;
+  if (editor) {
+    let box: Element = editor;
+    for (let a = editor.parentElement, i = 0; a && i < 8; a = a.parentElement, i++) {
+      const r = a.getBoundingClientRect();
+      const cs = getComputedStyle(a);
+      if (r.width >= 300 && (parseFloat(cs.borderTopWidth) > 0 || cs.boxShadow !== 'none')) {
+        box = a;
+        break;
+      }
+    }
+    const r = box.getBoundingClientRect();
+    rect = r.width && r.bottom > 0 && r.top < innerHeight ? r : null;
+  }
+  composerCache = { at: Date.now(), rect };
+  return rect;
+}
+
+function updateGauge(): void {
+  const context =
+    state.conv && state.chatId === state.conv.chatId
+      ? { used: estimateTokens(state.branch), window: contextWindowFor(state.conv.model) }
+      : undefined;
+  gauge.set({ context, usage: state.usage }, composerRect);
+}
+
+let usageInFlight = false;
+/** Fetch usage limits ourselves (fallback B) unless we have fresh numbers. */
+async function refreshUsage(force = false): Promise<void> {
+  if (usageInFlight || (!force && Date.now() - state.usageAt < 60_000)) return;
+  usageInFlight = true;
+  try {
+    const orgId = await resolveOrgId(state.orgId);
+    if (!orgId) return;
+    const res = await fetch(API.usageUrl(orgId), { credentials: 'include' });
+    if (res.ok) setUsage(await res.json());
+  } catch {
+    /* offline or endpoint changed: the gauge just shows context */
+  } finally {
+    usageInFlight = false;
+  }
+}
+
+function setUsage(raw: unknown): void {
+  const usage = parseUsage(raw);
+  state.usageAt = Date.now();
+  if (!usage.length && state.usage.length) return; // keep last good numbers on a bad response
+  state.usage = usage;
+  updateGauge();
+}
+
+setInterval(() => {
+  if (document.visibilityState === 'visible') void refreshUsage();
+}, 5 * 60_000);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') void refreshUsage();
+});
 
 async function fallbackFetch(chatId: string): Promise<void> {
   const out = await fetchConversation(chatId, state.orgId);
@@ -403,6 +543,9 @@ window.addEventListener('message', (e: MessageEvent<MainEvent>) => {
   switch (ev.type) {
     case 'org':
       state.orgId = ev.orgId;
+      break;
+    case 'usage':
+      setUsage(ev.data);
       break;
     case 'conversation': {
       if (ev.status === 404 || ev.status === 403) {
@@ -432,6 +575,8 @@ window.addEventListener('message', (e: MessageEvent<MainEvent>) => {
         streamEndTimer = window.setTimeout(() => {
           if (state.chatId === chatId && state.convVersion === version) void fallbackFetch(chatId);
         }, 1500);
+        // A reply just used some of the limits.
+        window.setTimeout(() => void refreshUsage(true), 2500);
       }
       refreshEntries();
       break;
@@ -456,6 +601,9 @@ async function onChatChange(chatId: string | null): Promise<void> {
   overlay.setBar([], null);
   overlay.setHover(null, false);
   clearTimeout(dataTimer);
+  renderPinned();
+  updateGauge();
+  void refreshUsage();
   if (!chatId) return;
 
   state.pins = await getChatPins(chatId);
@@ -554,6 +702,9 @@ chrome.runtime.onMessage.addListener((msg: ToContent, _sender, sendResponse) => 
     case 'step-pin':
       void stepPin(msg.dir).then(() => sendResponse(true));
       return true;
+    case 'get-pin-status':
+      sendResponse({ type: 'pin-status', chatId: state.chatId, statuses: statuses() } satisfies PinStatusReport);
+      return false;
   }
   return false;
 });

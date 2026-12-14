@@ -10,6 +10,8 @@ export const DOM = {
   streamingAttr: 'data-is-streaming',
   /** The chat's top bar (title / Share); the pinned bar sits just below it. */
   chatHeader: 'header, [data-testid="chat-header"]',
+  /** The message input; the usage / context gauge sits just above its box. */
+  composer: ['div.ProseMirror[contenteditable="true"]', 'div[contenteditable="true"]', 'textarea'],
   /** Headings used for auto titles when only the DOM is available. */
   headings: 'h1, h2, h3, h4',
 };
@@ -26,6 +28,20 @@ export const API = {
   conversationUrl: (orgId: string, chatId: string) =>
     `/api/organizations/${orgId}/chat_conversations/${chatId}?tree=True&rendering_mode=messages&render_all_tools=true`,
   organizationsUrl: '/api/organizations',
+  /** GET of the plan's usage limits. Group: org id. */
+  usagePath: new RegExp(`/api/organizations/(${UUID})/usage(?:\\?|$)`, 'i'),
+  usageUrl: (orgId: string) => `/api/organizations/${orgId}/usage`,
+  usageFields: { utilization: 'utilization', resetsAt: 'resets_at' },
+  usageOrder: ['five_hour', 'seven_day', 'seven_day_opus', 'seven_day_sonnet'],
+  usageLabels: {
+    five_hour: '5-hour',
+    seven_day: 'Weekly',
+    seven_day_opus: 'Weekly · Opus',
+    seven_day_sonnet: 'Weekly · Sonnet',
+  } as Record<string, string>,
+  /** Context window by model name; first match wins. */
+  contextWindows: [[/\[1m\]|-1m\b|1m-context/i, 1_000_000]] as [RegExp, number][],
+  defaultContextWindow: 200_000,
   orgCookie: 'lastActiveOrg',
 
   /** JSON field names of the conversation payload. */
@@ -40,6 +56,7 @@ export const API = {
     text: 'text',
     content: 'content',
     createdAt: 'created_at',
+    model: 'model',
   },
   assistantSender: 'assistant',
   /** Sentinel parent uuid claude.ai uses for the first message. */

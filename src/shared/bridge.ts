@@ -6,6 +6,7 @@ export const FROM_CONTENT = 'claude-pins:content';
 export type MainEvent =
   | { source: typeof FROM_MAIN; type: 'conversation'; orgId: string; chatId: string; status: number; data: unknown }
   | { source: typeof FROM_MAIN; type: 'org'; orgId: string }
+  | { source: typeof FROM_MAIN; type: 'usage'; data: unknown }
   | { source: typeof FROM_MAIN; type: 'stream-start'; chatId: string }
   | { source: typeof FROM_MAIN; type: 'stream-end'; chatId: string };
 

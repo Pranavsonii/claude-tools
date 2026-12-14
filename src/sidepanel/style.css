@@ -67,6 +67,7 @@ ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: col
   background: var(--card); border: 1px solid var(--border); border-radius: 10px;
   padding: 8px 10px; display: grid; grid-template-columns: 1fr auto; gap: 2px 6px;
 }
+.pin.stale .title, .pin.stale .excerpt { opacity: 0.6; }
 .pin:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); }
 .pin .title {
   grid-column: 1; text-align: left; background: none; border: 0; padding: 0;
