@@ -13,7 +13,7 @@ const todo = (id: string, chatId: string, text: string, extra: Partial<Todo> = {
   id, chatId, chatTitle: 'Chat ' + chatId, text, done: false, createdAt: 1,
   source: { id: 'm1', mode: 'api', textHash: 'h', text: '', title: 'Src' }, ...extra,
 });
-const file = (data: object) => parseBackup(JSON.stringify({ app: 'claude-tools', version: 1, ...data }));
+const file = (data: object) => parseBackup(JSON.stringify({ app: 'supertools-for-claude', version: 1, ...data }));
 
 describe('backup', () => {
   it('round-trips pins, todos and chats through JSON', () => {
@@ -69,8 +69,10 @@ describe('backup', () => {
     expect(Object.keys(r.writes).some((k) => k.includes('logout'))).toBe(false);
 
     expect(() => parseBackup('not json')).toThrow(/isn't JSON/);
-    expect(() => parseBackup('{"app":"other"}')).toThrow(/isn't a Claude Tools backup/);
-    expect(() => parseBackup('{"app":"claude-tools","version":99}')).toThrow(/newer version/);
+    expect(() => parseBackup('{"app":"other"}')).toThrow(/isn't a Supertools for Claude backup/);
+    expect(() => parseBackup('{"app":"supertools-for-claude","version":99}')).toThrow(/newer version/);
+    // Backups made before the rename still import.
+    expect(parseBackup('{"app":"claude-tools","version":1,"pins":{},"todos":{},"chats":{}}').pins).toEqual({});
     expect(describeMerge(mergeBackup({ [`pins:${A}`]: [pin('ok', A)] }, file({ pins: { [A]: [pin('ok', A)] } })))).toBe(
       'Nothing new to import. 1 was already here.',
     );

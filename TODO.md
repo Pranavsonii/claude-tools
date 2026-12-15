@@ -1,6 +1,6 @@
-# Claude Tools — TODO
+# Supertools for Claude — TODO
 
-(Renamed from Claude Pins on Dec 14, 2026.)
+(Renamed from Claude Pins on Dec 14, 2026, then to Claude Tools, and to Supertools for Claude on Dec 15, 2026.)
 
 Status key: `[x]` done · `[~]` built, needs live check on claude.ai · `[ ]` not started
 

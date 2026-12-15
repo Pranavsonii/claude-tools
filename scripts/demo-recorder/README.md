@@ -1,7 +1,7 @@
 # Demo recorder
 
 Records the real built extension on a local demo chat (no claude.ai account, nothing of yours)
-and saves a GIF + animated WebP per scene. Used for pranavsoni.dev/claude-tools.
+and saves a GIF + animated WebP per scene. Used for pranavsoni.dev/supertools.
 
 ```
 npm run build
@@ -14,4 +14,4 @@ python scripts/demo-recorder/record.py dist <out_dir> pin todos collapse panel
 - `demo.py` holds the demo chat; `panel.py` seeds the side panel's pins and todos.
 - To add a scene: write an `async def scene_x(ctx, ext)` in `record.py` and add it to `scenes`.
 - Copy the outputs (and a `-still.webp` frame for reduced motion) into
-  `portfolio/claude-tools/media/`.
+  `portfolio/supertools/media/`.

@@ -4,7 +4,9 @@ import { CHATS_KEY, PIN_PREFIX, TODO_PREFIX } from './storage';
 // A backup is one JSON file with every pin, todo and known chat. Importing merges by id:
 // anything already here is kept as it is (so local renames and ticks win), the rest is added.
 
-export const BACKUP_APP = 'claude-tools';
+export const BACKUP_APP = 'supertools-for-claude';
+/** Backups made before the rename to Supertools for Claude. */
+const OLD_BACKUP_APPS = ['claude-tools'];
 export const BACKUP_VERSION = 1;
 /** chrome.storage.local holds about 10 MB; a bigger file can't be a real backup. */
 export const MAX_BACKUP_BYTES = 10 * 1024 * 1024;
@@ -67,11 +69,11 @@ export function parseBackup(text: string): Backup {
   try {
     data = JSON.parse(text);
   } catch {
-    throw new Error("This file isn't a Claude Tools backup (it isn't JSON).");
+    throw new Error("This file isn't a Supertools for Claude backup (it isn't JSON).");
   }
-  if (!isObj(data) || data.app !== BACKUP_APP) throw new Error("This file isn't a Claude Tools backup.");
+  if (!isObj(data) || (data.app !== BACKUP_APP && !OLD_BACKUP_APPS.includes(String(data.app)))) throw new Error("This file isn't a Supertools for Claude backup.");
   if (!num(data.version) || data.version > BACKUP_VERSION) {
-    throw new Error('This backup is from a newer version of Claude Tools. Update the extension, then import it.');
+    throw new Error('This backup is from a newer version of Supertools for Claude. Update the extension, then import it.');
   }
   return {
     app: BACKUP_APP,
@@ -155,7 +157,7 @@ export function mergeBackup(current: Snapshot, backup: Backup): MergeResult {
 
 export function backupFileName(now = new Date()): string {
   const d = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  return `claude-tools-backup-${d}.json`;
+  return `supertools-backup-${d}.json`;
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;

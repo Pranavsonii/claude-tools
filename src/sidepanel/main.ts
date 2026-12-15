@@ -122,7 +122,7 @@ async function openInChat(chatId: string, msg: ToContent, pending: Omit<PendingJ
     try {
       return await chrome.tabs.sendMessage<ToContent, JumpResult>(tab.id, msg);
     } catch {
-      setStatus('Reload the claude.ai tab so Claude Tools can connect to it.');
+      setStatus('Reload the claude.ai tab so Supertools can connect to it.');
       return undefined;
     }
   }
@@ -488,7 +488,7 @@ async function exportBackup(): Promise<void> {
 
 async function importBackup(file: File): Promise<void> {
   if (file.size > MAX_BACKUP_BYTES) {
-    setStatus("This file is too big to be a Claude Tools backup.");
+    setStatus("This file is too big to be a Supertools for Claude backup.");
     return;
   }
   try {

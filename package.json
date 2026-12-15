@@ -1,12 +1,13 @@
 {
-  "name": "claude-tools",
-  "version": "0.1.0",
+  "name": "supertools-for-claude",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "package": "tsc --noEmit && vitest run && node scripts/build.mjs && node scripts/package.mjs"
   },
   "devDependencies": {
     "@types/chrome": "^0.3.10",

@@ -1,8 +1,8 @@
-# Claude Tools
+# Supertools for Claude
 
 **Long Claude chats, easy to come back to.**
 
-Claude Tools is a Chrome extension for [claude.ai](https://claude.ai). You can:
+Supertools for Claude is a Chrome extension for [claude.ai](https://claude.ai). You can:
 
 - pin the answers you'll need again and jump back to them in one click
 - turn a plan into a todo list
@@ -12,7 +12,9 @@ It works inside claude.ai, keeps everything in your browser and needs no account
 
 ![Pinning an answer, then jumping back to it from the pinned bar](docs/media/pin-and-jump.webp)
 
-Showcase: [pranavsoni.dev/claude-tools](https://pranavsoni.dev/claude-tools)
+Showcase: [pranavsoni.dev/supertools](https://pranavsoni.dev/supertools) · [Privacy policy](https://pranavsoni.dev/supertools/privacy/)
+
+Not made by Anthropic. Claude is a trademark of Anthropic.
 
 > The recordings were made with the real extension on a demo chat.
 
@@ -141,9 +143,14 @@ The extension is Manifest V3, written in TypeScript and built with Vite. Its par
 
 ## What's new
 
+**Dec 15, 2026**
+
+- **Renamed to Supertools for Claude:** a name of its own and a new icon, ready for the Chrome Web Store.
+- **Notes and full search:** add your own note to a pin, and search the whole text of every pinned answer.
+- **Mac shortcuts and faster long chats:** Control + Shift keys on Mac, and much less work on every page change.
+
 **Dec 14, 2026**
 
-- **Notes and full search:** add your own note to a pin, and search the whole text of every pinned answer.
 - **Export / import:** back up all pins and todos to a file from settings, and merge them back in.
 - **Unpin from the pinned list:** each pin in the pinned bar's list has an × to unpin it.
 - **Renamed to Claude Tools:** one extension for all the claude.ai tools, with a side panel restyled to match Claude.

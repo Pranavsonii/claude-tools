@@ -436,7 +436,7 @@ function extensionGone(): boolean {
   }
 }
 
-const REFRESH_MSG = 'Claude Tools was updated. Refresh this tab to keep using it.';
+const REFRESH_MSG = 'Supertools for Claude was updated. Refresh this tab to keep using it.';
 
 /** Run a button's action; say what went wrong instead of failing silently. */
 function guarded(what: string, fn: () => void | Promise<void>): void {
@@ -447,7 +447,7 @@ function guarded(what: string, fn: () => void | Promise<void>): void {
   Promise.resolve()
     .then(fn)
     .catch((err: unknown) => {
-      console.warn(`[Claude Tools] ${what} failed`, err);
+      console.warn(`[Supertools] ${what} failed`, err);
       overlay.toast(extensionGone() || /context invalidated/i.test(String(err)) ? REFRESH_MSG : `Couldn't ${what}. Try again, or refresh the tab.`, 6000);
     });
 }
