@@ -1,3 +1,4 @@
+import { KEYS } from '../shared/keys';
 import { DOM, URLS } from '../selectors';
 import { extractActions } from '../shared/actions';
 import { backupFileName, buildBackup, describeMerge, MAX_BACKUP_BYTES, mergeBackup, parseBackup } from '../shared/backup';
@@ -316,7 +317,7 @@ function renderPins(q: string): void {
   const cur = currentChatId();
   const nodes: HTMLElement[] = [];
   if (cur && !byId.has(cur) && !q) {
-    nodes.push(empty('No pins in this chat yet. Click 📌 under a response, or press Alt+P.'));
+    nodes.push(empty(`No pins in this chat yet. Click 📌 under a response, or press ${KEYS.pin}.`));
   }
   for (const chatId of ids) {
     const { pins } = byId.get(chatId)!;

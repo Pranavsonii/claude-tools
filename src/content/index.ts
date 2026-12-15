@@ -34,6 +34,7 @@ import { applyFolds, emptyFold, expand, FoldHandles, isFolded, loadFold, onFolde
 import { estimateY, scrollTopFor, type Anchor } from './jumpmath';
 import { cleanDomText, mapDomToApi, textsMatch } from './mapping';
 import { Overlay } from './overlay';
+import { isFoldAllKey } from '../shared/keys';
 
 interface MsgInfo {
   /** Message UUID when mapped to the API, else "dom:<hash>". */
@@ -92,11 +93,18 @@ let foldChat: string | null = null;
 const isLatest = (e: Entry) => e === state.entries[state.entries.length - 1];
 const foldedEntry = (e: Entry) => settings.foldButtons && isFolded(fold, e.info.id, isLatest(e));
 
+const titleCache = new WeakMap<Element, { key: string; title: string }>();
+
 function foldTitle(e: Entry): string {
   const pin = pinFor(e.info);
   if (pin) return pin.title;
   // The opening sentence says more than a section heading ("This week") would.
-  return titleFromText(e.info.markdown ? markdownToPlain(e.info.markdown) : e.info.domText);
+  const key = `${e.info.id}|${e.info.domHash}`;
+  const hit = titleCache.get(e.el);
+  if (hit?.key === key) return hit.title;
+  const title = titleFromText(e.info.markdown ? markdownToPlain(e.info.markdown) : e.info.domText);
+  titleCache.set(e.el, { key, title });
+  return title;
 }
 
 function setFold(next: FoldState): void {
@@ -133,7 +141,7 @@ onFoldedActivate((el) => unfold(el));
 window.addEventListener(
   'keydown',
   (e) => {
-    if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.code !== 'KeyC' || !state.chatId || !settings.foldButtons) return;
+    if (!isFoldAllKey(e) || !state.chatId || !settings.foldButtons) return;
     e.preventDefault();
     e.stopPropagation();
     toggleFoldAll();
@@ -150,8 +158,13 @@ function assistantEls(): Element[] {
     const els = Array.from(document.querySelectorAll(sel));
     if (els.length) {
       activeSelector = sel;
-      // Drop nested matches so one response counts once.
-      return els.filter((el) => !els.some((other) => other !== el && other.contains(el)));
+      // Drop nested matches so one response counts once (walk up instead of comparing every
+      // pair: that was 40,000 checks on each refresh of a 200-message chat).
+      const set = new Set(els);
+      return els.filter((el) => {
+        for (let a = el.parentElement; a; a = a.parentElement) if (set.has(a)) return false;
+        return true;
+      });
     }
   }
   return [];
@@ -159,14 +172,22 @@ function assistantEls(): Element[] {
 
 const isStreamingEl = (el: Element) => el.getAttribute(DOM.streamingAttr) === 'true';
 
-/** Last text read while each response was visible (collapsed ones have no innerText). */
+/**
+ * Each response's text, read once and kept until the response changes. Reading innerText
+ * makes the browser lay the page out, so re-reading every response on every page change
+ * (each pause while typing, in a 200-message chat) made typing lag. Collapsed responses keep
+ * their last-read text, since their innerText is empty.
+ */
 const textCache = new WeakMap<Element, string>();
+/** textHash of the cached text, kept alongside it. */
+const hashCache = new WeakMap<Element, string>();
+/** Responses whose content changed since their text was last read. */
+const textDirty = new WeakSet<Element>();
 
 function domTextOf(el: Element): string {
-  if (el.hasAttribute('data-claude-pins-fold')) {
-    const cached = textCache.get(el);
-    if (cached !== undefined) return cached;
-  }
+  const cached = textCache.get(el);
+  if (cached !== undefined && (!textDirty.has(el) || el.hasAttribute('data-claude-pins-fold'))) return cached;
+  textDirty.delete(el);
   let text: string | undefined;
   for (const sel of DOM.assistantBody) {
     const body = el.matches(sel) ? el : el.querySelector(sel);
@@ -177,7 +198,12 @@ function domTextOf(el: Element): string {
   }
   text ??= cleanDomText((el as HTMLElement).innerText ?? el.textContent ?? '');
   textCache.set(el, text);
+  hashCache.set(el, textHash(text));
   return text;
+}
+
+function domHashOf(el: Element, text: string): string {
+  return hashCache.get(el) ?? textHash(text);
 }
 
 function scrollerFor(el: Element): Element {
@@ -203,7 +229,7 @@ function refreshEntries(): void {
 
   state.entries = els.map((el, i) => {
     const domText = domTexts[i];
-    const domHash = textHash(domText);
+    const domHash = domHashOf(el, domText);
     const j = mapping[i];
     const msg = j !== null ? apiMsgs[j] : undefined;
     const info: MsgInfo = msg
@@ -339,7 +365,11 @@ function renderPinned(): void {
   if (
     applyFolds(
       state.chatId && foldChat === state.chatId
-        ? state.entries.map((e) => ({ el: e.el, folded: foldedEntry(e), title: foldTitle(e), pinned: !!pinFor(e.info) }))
+        ? state.entries.map((e) => {
+            const folded = foldedEntry(e);
+            // Only collapsed lines show a title; working it out for every response was costly.
+            return { el: e.el, folded, title: folded ? foldTitle(e) : '', pinned: !!pinFor(e.info) };
+          })
         : [],
     )
   ) {
@@ -609,12 +639,18 @@ async function jumpTo(pin: Findable): Promise<JumpResult> {
   const first = state.entries[0]?.el ?? assistantEls()[0];
   if (!first) return { ok: false, reason: 'not-found' };
   const scroller = scrollerFor(first);
+  const back = rememberPlace(scroller);
+  const fail = (reason: 'not-found' | 'timeout'): JumpResult => {
+    // The search scrolled up through the chat: put the reader back where they were.
+    if (token === jumpToken) back();
+    return { ok: false, reason };
+  };
   const targetPos = pin.mode === 'api' ? state.branchPos.get(pin.id) : undefined;
   let stuckSince = 0;
   let stalls = 0;
 
   while (Date.now() < deadline) {
-    if (token !== jumpToken) return { ok: false, reason: 'timeout' }; // superseded by a newer jump
+    if (token !== jumpToken) return { ok: false, reason: 'timeout' }; // superseded by a newer jump: it owns the scroll now
     const view = scroller.clientHeight;
     const maxScroll = scroller.scrollHeight - view;
     const before = scroller.scrollTop;
@@ -637,12 +673,30 @@ async function jumpTo(pin: Findable): Promise<JumpResult> {
     if (scroller.scrollTop === 0 && before === 0) {
       // At the top: give lazy loading a moment, then stop if nothing new appears.
       stuckSince ||= Date.now();
-      if (Date.now() - stuckSince > 2000) return { ok: false, reason: 'not-found' };
+      if (Date.now() - stuckSince > 2000) return fail('not-found');
     } else {
       stuckSince = 0;
     }
   }
-  return { ok: false, reason: 'timeout' };
+  return fail('timeout');
+}
+
+/**
+ * Remember what the reader is looking at, to come back to it. Older messages load in above
+ * while searching, so a raw scrollTop would land somewhere else: anchor on the response in
+ * view, falling back to the distance from the bottom (which loading above doesn't change).
+ */
+function rememberPlace(scroller: Element): () => void {
+  const anchor = entryNearestCenter()?.el;
+  const anchorTop = anchor?.getBoundingClientRect().top ?? 0;
+  const fromBottom = scroller.scrollHeight - scroller.scrollTop;
+  return () => {
+    if (anchor?.isConnected) {
+      scroller.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
+    } else {
+      scroller.scrollTop = scroller.scrollHeight - fromBottom;
+    }
+  };
 }
 
 /** Rendered messages with a known branch position, in the scroller's content coordinates. */
@@ -940,26 +994,52 @@ window.addEventListener('popstate', checkUrl);
 
 // New / re-rendered messages.
 let mutTimer = 0;
+const composerSel = DOM.composer.join(',');
 new MutationObserver((records) => {
-  if (records.every((r) => (r.target as Element).id === 'claude-pins-overlay')) return;
+  let relevant = false;
+  for (const r of records) {
+    const node = r.target instanceof Element ? r.target : r.target.parentElement;
+    if (!node || node.id === 'claude-pins-overlay') continue;
+    // Typing in the reply box changes nothing we draw.
+    if (node.closest(composerSel)) continue;
+    relevant = true;
+    // Mark the response this change happened in, so its text is read again.
+    for (const sel of DOM.assistantMessage) {
+      const owner = node.closest(sel);
+      if (owner) textDirty.add(owner);
+    }
+  }
+  if (!relevant) return;
   clearTimeout(mutTimer);
   mutTimer = window.setTimeout(() => {
     overlay.ensureAttached();
     if (state.chatId) refreshEntries();
   }, 200);
-}).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: [DOM.streamingAttr] });
+}).observe(document.body, {
+  childList: true,
+  subtree: true,
+  characterData: true,
+  attributes: true,
+  attributeFilter: [DOM.streamingAttr],
+});
 
 // Hover → show the pin button.
+// Read the event while it's being dispatched: afterwards composedPath() is empty, so a check
+// made a frame later can't tell the cursor is on our own button and hides it (then the page
+// underneath gets the mouse, the button comes back, and it blinks).
 let hoverRaf = 0;
+let hoverTarget: EventTarget | null = null;
+let hoverOnOverlay = false;
 document.addEventListener(
   'mousemove',
   (e) => {
+    hoverOnOverlay = overlay.isOverlayEvent(e);
+    hoverTarget = e.target;
     if (hoverRaf) return;
     hoverRaf = requestAnimationFrame(() => {
       hoverRaf = 0;
-      if (overlay.isOverlayEvent(e)) return;
-      if (!settings.hoverButton) return;
-      const target = e.target instanceof Element ? e.target.closest(activeSelector) : null;
+      if (hoverOnOverlay || !settings.hoverButton) return;
+      const target = hoverTarget instanceof Element ? hoverTarget.closest(activeSelector) : null;
       const entry = target ? entryFor(target) : undefined;
       if (entry?.el === overlay.hoveredElement) return;
       overlay.setHover(entry ? entry.el : null, entry ? !!pinFor(entry.info) : false);

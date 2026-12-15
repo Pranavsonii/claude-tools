@@ -6,7 +6,7 @@
   "homepage_url": "https://pranavsoni.dev",
   "minimum_chrome_version": "116",
   "icons": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png" },
-  "permissions": ["storage", "sidePanel"],
+  "permissions": ["storage", "unlimitedStorage", "sidePanel"],
   "host_permissions": ["https://claude.ai/*"],
   "background": { "service_worker": "background.js", "type": "module" },
   "side_panel": { "default_path": "sidepanel/index.html" },
@@ -26,19 +26,19 @@
   ],
   "commands": {
     "toggle-side-panel": {
-      "suggested_key": { "default": "Alt+Shift+P" },
+      "suggested_key": { "default": "Alt+Shift+P", "mac": "MacCtrl+Shift+O" },
       "description": "Open or close the side panel"
     },
     "toggle-pin": {
-      "suggested_key": { "default": "Alt+P" },
+      "suggested_key": { "default": "Alt+P", "mac": "MacCtrl+Shift+P" },
       "description": "Pin or unpin the response nearest the centre of the screen"
     },
     "prev-pin": {
-      "suggested_key": { "default": "Alt+Up" },
+      "suggested_key": { "default": "Alt+Up", "mac": "MacCtrl+Shift+Up" },
       "description": "Jump to the previous pin in this chat"
     },
     "next-pin": {
-      "suggested_key": { "default": "Alt+Down" },
+      "suggested_key": { "default": "Alt+Down", "mac": "MacCtrl+Shift+Down" },
       "description": "Jump to the next pin in this chat"
     }
   }

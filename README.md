@@ -31,7 +31,7 @@ All four are in testing. More tools are on the way.
 
 Long chats bury the one answer you needed. Pin it once and it's always a click away.
 
-- **Pin:** use the pin button in the answer's own toolbar, next to Copy, or press <kbd>Alt</kbd> + <kbd>P</kbd>.
+- **Pin:** use the pin button in the answer's own toolbar, next to Copy, or press <kbd>Alt</kbd> + <kbd>P</kbd> (Mac: <kbd>Control</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd>).
 - **Pinned bar:** a bar under the chat title, like pinned messages in a group chat. Click it to jump to a pin, and click again for the next one.
   - Its list shows every pin in the chat.
   - Unpin any of them with the × that appears on hover.
@@ -53,7 +53,7 @@ When Claude hands you a plan, keep it. One click turns the answer's lists, check
 
 Scan a whole conversation like a table of contents, then open only the answer you want.
 
-- One click in the pill above the reply box, or <kbd>Alt</kbd> + <kbd>C</kbd>, folds every answer to a single line.
+- One click in the pill above the reply box, or <kbd>Alt</kbd> + <kbd>C</kbd> (Mac: <kbd>Control</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd>), folds every answer to a single line.
 - The newest answer stays open, so you can keep chatting.
 - Click a line to open that answer. Fold it again from the handle at its top left, which follows you down long answers.
 - Folding is remembered for each chat.
@@ -67,7 +67,7 @@ All your chats in one place, with the chat you have open at the top.
 - Pins and todos are grouped by chat. Other chats stay folded until you open them.
 - Search across every chat. Click a pin from another chat and it opens there, scrolled to the answer.
 - Rename pins, copy an answer as Markdown, and clear finished todos.
-- Turn each on-page piece on or off in settings. <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd> opens the panel.
+- Turn each on-page piece on or off in settings. <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd> (Mac: <kbd>Control</kbd> + <kbd>Shift</kbd> + <kbd>O</kbd>) opens the panel.
 - Back up every pin and todo to a JSON file, and import it again in another browser. Importing adds what's missing and keeps what's already there.
 
 <img src="docs/media/side-panel.webp" alt="The side panel: pins grouped by chat, the Todos tab and settings" width="360">
@@ -80,12 +80,14 @@ All your chats in one place, with the chat you have open at the top.
 
 ## Keyboard shortcuts
 
-| Keys | Action |
-| --- | --- |
-| <kbd>Alt</kbd> + <kbd>P</kbd> | Pin or unpin the answer in the middle of the screen |
-| <kbd>Alt</kbd> + <kbd>↑</kbd> / <kbd>↓</kbd> | Previous or next pin |
-| <kbd>Alt</kbd> + <kbd>C</kbd> | Fold or unfold all answers |
-| <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd> | Open or close the side panel |
+| Windows / Linux | Mac | Action |
+| --- | --- | --- |
+| <kbd>Alt</kbd> + <kbd>P</kbd> | <kbd>Control</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd> | Pin or unpin the answer in the middle of the screen |
+| <kbd>Alt</kbd> + <kbd>↑</kbd> / <kbd>↓</kbd> | <kbd>Control</kbd> + <kbd>Shift</kbd> + <kbd>↑</kbd> / <kbd>↓</kbd> | Previous or next pin |
+| <kbd>Alt</kbd> + <kbd>C</kbd> | <kbd>Control</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd> | Fold or unfold all answers |
+| <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd> | <kbd>Control</kbd> + <kbd>Shift</kbd> + <kbd>O</kbd> | Open or close the side panel |
+
+On Mac, Option would type characters (Option + C is "ç") and move through text, so the Mac keys use Control + Shift instead.
 
 To change them, go to `chrome://extensions/shortcuts`.
 
@@ -93,10 +95,12 @@ To change them, go to `chrome://extensions/shortcuts`.
 
 Pins, todos and settings are saved in your browser's own storage (`chrome.storage.local`). The extension:
 
-- only runs on claude.ai
-- reads the same chat data the page already loads
+- only runs on claude.ai, and only talks to claude.ai, with your own login
+- mostly reads the chat data the page already loads. It asks claude.ai itself only when it has to:
+  - for your usage limits, while the usage pill is on (turn the pill off and it never asks)
+  - for a chat's data, when the page hasn't loaded it
 - has no analytics, no server and no account
-- makes no network calls of its own and loads no remote code
+- loads no remote code
 
 ## Install from source
 

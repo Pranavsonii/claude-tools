@@ -104,6 +104,15 @@ when the API shape doesn't match. All selectors / endpoints live in `src/selecto
 - [~] Code blocks keep their own Copy button: our buttons go only in the answer's action row
 - [x] Showcase page at pranavsoni.dev/claude-tools (portfolio/claude-tools), recordings made with `scripts/demo-recorder`
 
+## 5e. Review fixes (Dec 15)
+- [x] README / showcase privacy wording: "only talks to claude.ai, with your own login" (it does ask claude.ai itself for usage and for chat data the page didn't load)
+- [x] Long chats: each response's text is read once and kept until it changes; typing in the reply box no longer triggers a refresh; nested-match check, titles and hashes no longer redone for every response. 200-answer demo: ~22 ms → ~7.5 ms per refresh (`scripts/demo-recorder/perftest.py`)
+- [x] A failed jump puts you back where you were reading (`failjump.py`)
+- [x] Hover pin button no longer blinks when the cursor is on it (event read a frame late; `blinktest.py`)
+- [x] Mac shortcuts: Control+Shift+P / ↑ / ↓ / C, Control+Shift+O for the panel (Option types characters on Mac); labels follow the platform
+- [x] Import only accepts real (UUID) chat ids
+- [x] `unlimitedStorage` permission, so many long pins can't hit Chrome's ~10 MB cap
+
 ## 6. Search
 - [~] Instant filter over title + excerpt
 

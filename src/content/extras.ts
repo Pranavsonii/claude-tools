@@ -1,3 +1,4 @@
+import { KEYS } from '../shared/keys';
 // Two small overlay components:
 // - MarkerTrack: pin ticks along the chat's scrollbar, clickable.
 // - Gauge: a compact pill above the reply box with context size and usage rings; details on hover.
@@ -196,7 +197,7 @@ export class Gauge {
     this.foldBtn.classList.toggle('show', !!fold);
     this.foldBtn.classList.toggle('on', !!fold?.all);
     this.foldBtn.innerHTML = fold ? FOLD_ALL_ICON(fold.all) : '';
-    const label = fold?.all ? 'Expand all responses (Alt+C)' : 'Collapse all responses — show only questions (Alt+C)';
+    const label = fold?.all ? `Expand all responses (${KEYS.fold})` : `Collapse all responses — show only questions (${KEYS.fold})`;
     this.foldBtn.title = label;
     this.foldBtn.setAttribute('aria-label', label);
     this.foldBtn.setAttribute('aria-pressed', String(!!fold?.all));

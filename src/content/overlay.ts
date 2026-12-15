@@ -1,3 +1,4 @@
+import { KEYS } from '../shared/keys';
 // Everything we draw on claude.ai lives in one shadow root attached outside React's tree,
 // so re-renders can't wipe or duplicate it. Positions are recomputed from the target
 // elements on scroll / resize / hover.
@@ -339,10 +340,12 @@ export class Overlay {
   }
 
   setHover(el: Element | null, pinned: boolean): void {
+    // Called on every refresh: only touch the button when something changed.
+    if (el === this.hovered && pinned === this.btn.classList.contains('pinned') && this.btn.firstChild) return;
     this.hovered = el;
     this.btn.classList.toggle('pinned', pinned);
     this.btn.innerHTML = PIN_SVG(pinned);
-    this.btn.title = pinned ? 'Unpin response (Alt+P)' : 'Pin response (Alt+P)';
+    this.btn.title = pinned ? `Unpin response (${KEYS.pin})` : `Pin response (${KEYS.pin})`;
     this.btn.setAttribute('aria-label', this.btn.title);
     this.schedule();
   }

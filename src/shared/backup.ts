@@ -33,6 +33,8 @@ type Snapshot = Record<string, unknown>;
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
+/** claude.ai chat ids are UUIDs; anything else would open some other claude.ai page. */
+const CHAT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 function isPin(v: unknown): v is Pin {
@@ -100,7 +102,8 @@ export function mergeBackup(current: Snapshot, backup: Backup): MergeResult {
   };
 
   for (const [chatId, list] of Object.entries(backup.pins)) {
-    if (!str(chatId) || !Array.isArray(list)) continue;
+    if (!Array.isArray(list)) continue;
+    if (!CHAT_ID.test(chatId)) { res.skipped += list.length; continue; }
     const key = PIN_PREFIX + chatId;
     const have = Array.isArray(current[key]) ? (current[key] as Pin[]) : [];
     const ids = new Set(have.map((p) => p.id));
@@ -118,7 +121,8 @@ export function mergeBackup(current: Snapshot, backup: Backup): MergeResult {
   }
 
   for (const [chatId, list] of Object.entries(backup.todos)) {
-    if (!str(chatId) || !Array.isArray(list)) continue;
+    if (!Array.isArray(list)) continue;
+    if (!CHAT_ID.test(chatId)) { res.skipped += list.length; continue; }
     const key = TODO_PREFIX + chatId;
     const have = Array.isArray(current[key]) ? (current[key] as Todo[]) : [];
     const ids = new Set(have.map((t) => t.id));

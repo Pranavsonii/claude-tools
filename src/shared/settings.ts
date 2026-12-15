@@ -1,3 +1,4 @@
+import { KEYS } from './keys';
 // User preferences: which on-page pieces are shown. Stored in chrome.storage.local so every
 // claude.ai tab and the side panel see changes immediately.
 
@@ -8,7 +9,7 @@ export interface Settings {
   todoButton: boolean;
   /** Collapse button per response + "collapse all" toggle in the gauge pill. */
   foldButtons: boolean;
-  /** Floating 📌 when hovering a response (pinning still works with Alt+P). */
+  /** Floating 📌 when hovering a response (pinning still works with the shortcut). */
   hoverButton: boolean;
   /** WhatsApp-style bar under the chat header. */
   pinnedBar: boolean;
@@ -36,8 +37,8 @@ export const DEFAULT_SETTINGS: Settings = {
 export const SETTING_LABELS: { key: keyof Settings; label: string; hint: string }[] = [
   { key: 'actionButton', label: 'Pin button under responses', hint: 'Next to Copy, 👍 and 👎' },
   { key: 'todoButton', label: 'Todo button under responses', hint: 'Turns a response’s lists and tables into todos' },
-  { key: 'foldButtons', label: 'Collapse responses', hint: 'Collapse one response, or all of them so only your questions show (Alt+C)' },
-  { key: 'hoverButton', label: 'Floating pin button on hover', hint: 'Alt+P pins either way' },
+  { key: 'foldButtons', label: 'Collapse responses', hint: `Collapse one response, or all of them so only your questions show (${KEYS.fold})` },
+  { key: 'hoverButton', label: 'Floating pin button on hover', hint: `${KEYS.pin} pins either way` },
   { key: 'pinnedBar', label: 'Pinned bar', hint: 'Bar under the chat title, like WhatsApp' },
   { key: 'scrollMarkers', label: 'Scrollbar markers', hint: 'A tick per pin along the scrollbar' },
   { key: 'gauge', label: 'Usage & context gauge', hint: 'Small pill above the reply box' },

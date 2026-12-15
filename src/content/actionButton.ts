@@ -1,3 +1,4 @@
+import { KEYS } from '../shared/keys';
 // Buttons inside each response's own action row (next to Copy / 👍 / 👎), styled like their
 // neighbours: 📌 pin / unpin and ☑ make todos. React owns that row and may re-render it, so
 // buttons are re-added whenever the page changes (sync runs from the mutation handler).
@@ -140,7 +141,7 @@ export function syncActionButtons(targets: ActionTarget[] | null, responseSelect
         pin.dataset.state = state;
         pin.innerHTML = PIN_ICON(pinned);
         pin.style.color = pinned ? ACCENT : '';
-        const label = pinned ? 'Unpin response (Alt+P)' : 'Pin response (Alt+P)';
+        const label = pinned ? `Unpin response (${KEYS.pin})` : `Pin response (${KEYS.pin})`;
         pin.title = label;
         pin.setAttribute('aria-label', label);
         pin.setAttribute('aria-pressed', String(pinned));
