@@ -29,7 +29,8 @@ import {
   type ToContent,
   type ToPanel,
 } from '../shared/types';
-import { chatIdFromUrl, formatDate } from '../shared/util';
+import { highlight, matchesAll, searchTerms, snippetFor, type Part } from '../shared/search';
+import { chatIdFromUrl, formatDate, markdownToPlain } from '../shared/util';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const tabPins = $<HTMLButtonElement>('tab-pins');
@@ -83,10 +84,20 @@ function statusOf(pin: Pin): PinStatus {
 
 const currentChatId = () => chatIdFromUrl(ui.tab?.url);
 
-function matchesQuery(text: string, q: string): boolean {
-  if (!q) return true;
-  const hay = text.toLowerCase();
-  return q.split(/\s+/).every((t) => hay.includes(t));
+/** Plain text of each pin's whole answer, for search (worked out once per answer). */
+const plainCache = new Map<string, { md: string; plain: string }>();
+function plainOf(pin: Pin): string {
+  const md = pin.markdown ?? '';
+  const hit = plainCache.get(pin.id);
+  if (hit && hit.md === md) return hit.plain;
+  const plain = clean(markdownToPlain(md));
+  plainCache.set(pin.id, { md, plain });
+  return plain;
+}
+
+/** Text with the searched words marked. */
+function marked(parts: Part[]): (Node | string)[] {
+  return parts.map((p) => (p.hit ? el('mark', { textContent: p.text }) : p.text));
 }
 
 function chatTitleOf(chatId: string, fallback?: string): string {
@@ -220,6 +231,7 @@ const ICONS = {
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
   chevron: '<path d="M9 6l6 6-6 6"/>',
+  note: '<path d="M5 4h14v10l-6 6H5z"/><path d="M13 20v-6h6M8.5 9h7M8.5 12.5h4"/>',
 };
 type IconName = keyof typeof ICONS;
 
@@ -280,17 +292,70 @@ function orderChats(ids: string[], latest: (id: string) => number): string[] {
 
 // ---------- Pins view ----------
 
-function pinItem(pin: Pin): HTMLLIElement {
+/** Edit a pin's note in place: a small text box; empty removes the note. */
+function noteEdit(target: HTMLElement, pin: Pin): void {
+  ui.editing = true;
+  const box = document.createElement('textarea');
+  box.className = 'note-input';
+  box.value = pin.note ?? '';
+  box.maxLength = 1000;
+  box.rows = 2;
+  box.placeholder = 'Why this answer matters, what to do with it…';
+  box.setAttribute('aria-label', 'Note on this pin');
+  const fit = () => {
+    box.style.height = 'auto';
+    box.style.height = `${box.scrollHeight + 2}px`;
+  };
+  box.addEventListener('input', fit);
+  target.replaceWith(box);
+  fit();
+  box.focus();
+  box.setSelectionRange(box.value.length, box.value.length);
+  let done = false;
+  const finish = async (ok: boolean) => {
+    if (done) return;
+    done = true;
+    ui.editing = false;
+    const v = box.value.trim();
+    if (ok && v !== (pin.note ?? '')) await updatePin(pin.chatId, pin.id, { note: v || undefined });
+    else render();
+  };
+  box.addEventListener('keydown', (e) => {
+    // Enter saves; Shift+Enter starts a new line.
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      void finish(true);
+    }
+    if (e.key === 'Escape') void finish(false);
+  });
+  box.addEventListener('blur', () => void finish(true));
+}
+
+function pinItem(pin: Pin, terms: string[]): HTMLLIElement {
   const li = el('li', { className: 'pin' });
-  const title = el('button', { className: 'title', type: 'button', textContent: clean(pin.title), title: 'Jump to this response' });
+  const shownTitle = clean(pin.title);
+  const title = el('button', { className: 'title', type: 'button', title: 'Jump to this response' }, ...marked(highlight(shownTitle, terms)));
   title.addEventListener('click', () => void openPin(pin));
+
+  // The note sits under the title; click it to edit. Without one, "Add note" in the actions.
+  const note = pin.note
+    ? el('button', { className: 'pnote', type: 'button', title: 'Edit note' }, ...marked(highlight(pin.note, terms)))
+    : null;
+  const editNote = () => {
+    if (note) return noteEdit(note, pin);
+    const slot = el('div', { className: 'pnote' });
+    title.after(slot);
+    noteEdit(slot, pin);
+  };
+  note?.addEventListener('click', editNote);
 
   const actions = el(
     'div',
     { className: 'actions' },
+    actionBtn(pin.note ? 'Edit note' : 'Add note', 'note', editNote),
     actionBtn('Make todos', 'todos', () => void makeTodos(pin)),
     actionBtn('Rename', 'edit', () =>
-      inlineEdit(title, clean(pin.title), 'Pin title', (v) => updatePin(pin.chatId, pin.id, { title: v, customTitle: true })),
+      inlineEdit(title, shownTitle, 'Pin title', (v) => updatePin(pin.chatId, pin.id, { title: v, customTitle: true })),
     ),
     actionBtn('Copy as Markdown', 'copy', () => void copyMarkdown(pin)),
     actionBtn('Unpin', 'close', () => void removePin(pin.chatId, pin.id).then(() => ui.flags.delete(pin.id))),
@@ -303,13 +368,24 @@ function pinItem(pin: Pin): HTMLLIElement {
   if (flag) meta.append(el('span', { className: 'flag', textContent: flag }));
   if (stale) li.classList.add('stale');
 
-  li.append(title, actions, el('div', { className: 'excerpt', textContent: clean(pin.excerpt) }), meta);
+  // While searching, a word found only deep in the answer shows a snippet around it instead.
+  const excerptText = clean(pin.excerpt);
+  const snippet = terms.length ? snippetFor(plainOf(pin), `${shownTitle}\n${pin.note ?? ''}\n${excerptText}`, terms) : null;
+  const excerpt = el('div', { className: snippet ? 'excerpt snippet' : 'excerpt' }, ...marked(snippet ?? highlight(excerptText, terms)));
+
+  li.append(title, actions);
+  if (note) li.append(note);
+  li.append(excerpt, meta);
   return li;
 }
 
 function renderPins(q: string): void {
+  const terms = searchTerms(q);
   const groups = Object.entries(ui.pins)
-    .map(([chatId, pins]) => ({ chatId, pins: pins.filter((p) => matchesQuery(`${p.title} ${p.excerpt}`, q)) }))
+    .map(([chatId, pins]) => ({
+      chatId,
+      pins: pins.filter((p) => matchesAll([clean(p.title), p.note, clean(p.excerpt), plainOf(p), chatTitleOf(chatId, p.chatTitle)], terms)),
+    }))
     .filter((g) => g.pins.length);
   const byId = new Map(groups.map((g) => [g.chatId, g]));
   const ids = orderChats([...byId.keys()], (id) => Math.max(...byId.get(id)!.pins.map((p) => p.createdAt)));
@@ -322,7 +398,7 @@ function renderPins(q: string): void {
   for (const chatId of ids) {
     const { pins } = byId.get(chatId)!;
     const sorted = [...pins].sort((a, b) => a.messageIndex - b.messageIndex);
-    const body = el('ul', {}, ...sorted.map(pinItem));
+    const body = el('ul', {}, ...sorted.map((p) => pinItem(p, terms)));
     nodes.push(
       section('pins', chatId, chatTitleOf(chatId, pins[0].chatTitle), String(pins.length), body, ui.chats[chatId]?.unavailable ? 'chat unavailable' : undefined),
     );
@@ -333,7 +409,7 @@ function renderPins(q: string): void {
 
 // ---------- Todos view ----------
 
-function todoItem(todo: Todo): HTMLLIElement {
+function todoItem(todo: Todo, terms: string[]): HTMLLIElement {
   const li = el('li', { className: todo.done ? 'todo done' : 'todo' });
   const cb = document.createElement('input');
   cb.type = 'checkbox';
@@ -341,9 +417,9 @@ function todoItem(todo: Todo): HTMLLIElement {
   cb.setAttribute('aria-label', 'Done');
   cb.addEventListener('change', () => void updateTodo(todo.chatId, todo.id, { done: cb.checked }));
 
-  const text = el('span', { className: 'ttext', textContent: todo.text });
+  const text = el('span', { className: 'ttext' }, ...marked(highlight(todo.text, terms)));
   const body = el('div', { className: 'tbody' }, text);
-  if (todo.note) body.append(el('span', { className: 'tnote', textContent: todo.note }));
+  if (todo.note) body.append(el('span', { className: 'tnote' }, ...marked(highlight(todo.note, terms))));
   const src = el('button', { className: 'tsrc', type: 'button', textContent: `↗ ${clean(todo.source.title)}`, title: 'Jump to the response this came from' });
   src.addEventListener('click', () => void openTodoSource(todo));
   body.append(src);
@@ -359,8 +435,12 @@ function todoItem(todo: Todo): HTMLLIElement {
 }
 
 function renderTodos(q: string): void {
+  const terms = searchTerms(q);
   const groups = Object.entries(ui.todos)
-    .map(([chatId, todos]) => ({ chatId, todos: todos.filter((t) => matchesQuery(`${t.text} ${t.note ?? ''}`, q)) }))
+    .map(([chatId, todos]) => ({
+      chatId,
+      todos: todos.filter((t) => matchesAll([t.text, t.note, clean(t.source.title), chatTitleOf(chatId, t.chatTitle)], terms)),
+    }))
     .filter((g) => g.todos.length);
   const byId = new Map(groups.map((g) => [g.chatId, g]));
   const ids = orderChats([...byId.keys()], (id) => Math.max(...byId.get(id)!.todos.map((t) => t.createdAt)));
@@ -371,7 +451,7 @@ function renderTodos(q: string): void {
     // Open first (in the order they were added), done at the bottom.
     const sorted = [...todos].sort((a, b) => Number(a.done) - Number(b.done) || a.createdAt - b.createdAt);
     const doneCount = todos.filter((t) => t.done).length;
-    const body = el('div', {}, el('ul', {}, ...sorted.map(todoItem)));
+    const body = el('div', {}, el('ul', {}, ...sorted.map((t) => todoItem(t, terms))));
     if (doneCount) {
       const clear = el('button', { className: 'clear-done', type: 'button', textContent: `Clear ${doneCount} done` });
       clear.addEventListener('click', () => void removeTodos(chatId, todos.filter((t) => t.done).map((t) => t.id)));
@@ -475,7 +555,7 @@ function render(): void {
   tabTodos.setAttribute('aria-selected', String(ui.view === 'todos'));
   tabSettings.setAttribute('aria-pressed', String(ui.view === 'settings'));
   (search.parentElement as HTMLElement).hidden = ui.view === 'settings';
-  search.placeholder = ui.view === 'todos' ? 'Search todos' : 'Search pins';
+  search.placeholder = ui.view === 'todos' ? 'Search todos' : 'Search pins, notes and answers';
   const q = ui.query.trim().toLowerCase();
   if (ui.view === 'settings') renderSettings();
   else if (ui.view === 'todos') renderTodos(q);

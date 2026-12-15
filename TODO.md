@@ -182,8 +182,8 @@ If something doesn't match, fix the selector / field name in `src/selectors.ts` 
 Rough order: most useful for the least work first.
 
 Quick wins
-- [ ] Notes on pins: a line of your own under a pin ("use this for the Q3 deck"); searchable
-- [ ] Search the whole answer, not just title + excerpt (pins already store the full Markdown)
+- [~] Notes on pins: added from the card's note button or by clicking the note; Enter saves, Shift+Enter new line, empty removes; kept in backups
+- [~] Full search: every word must appear in the title, note, whole answer or chat name; words found only deep in an answer show a snippet; matches highlighted — tests in `tests/search.test.ts`
 - [ ] Copy todos as a Markdown checklist (per chat or all), to paste into Notion / GitHub / Todoist
 - [ ] Alt+T: make todos from the answer in the middle of the screen
 - [ ] Health check: if claude.ai's markup changes and the action row / answers can't be found, say so in the side panel instead of failing silently

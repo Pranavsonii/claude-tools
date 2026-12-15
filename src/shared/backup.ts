@@ -112,6 +112,7 @@ export function mergeBackup(current: Snapshot, backup: Backup): MergeResult {
       if (!isPin(p)) { res.skipped++; continue; }
       if (ids.has(p.id)) { res.duplicates++; continue; }
       ids.add(p.id);
+      if (p.note !== undefined && typeof p.note !== 'string') delete (p as { note?: unknown }).note;
       fresh.push({ ...p, chatId, chatTitle: str(p.chatTitle) ? p.chatTitle : 'Untitled chat', excerpt: p.excerpt ?? '', createdAt: num(p.createdAt) ? p.createdAt : Date.now() });
     }
     if (!fresh.length) continue;

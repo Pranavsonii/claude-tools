@@ -65,7 +65,8 @@ Scan a whole conversation like a table of contents, then open only the answer yo
 All your chats in one place, with the chat you have open at the top.
 
 - Pins and todos are grouped by chat. Other chats stay folded until you open them.
-- Search across every chat. Click a pin from another chat and it opens there, scrolled to the answer.
+- Search across every chat: pin titles, your notes, the whole text of each pinned answer, and chat names. When a word is only deep inside an answer, the card shows the sentence around it. Click a pin from another chat and it opens there, scrolled to the answer.
+- Add a note to any pin ("use this for the launch post"). It shows under the pin's title and is searchable.
 - Rename pins, copy an answer as Markdown, and clear finished todos.
 - Turn each on-page piece on or off in settings. <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd> (Mac: <kbd>Control</kbd> + <kbd>Shift</kbd> + <kbd>O</kbd>) opens the panel.
 - Back up every pin and todo to a JSON file, and import it again in another browser. Importing adds what's missing and keeps what's already there.
@@ -142,6 +143,7 @@ The extension is Manifest V3, written in TypeScript and built with Vite. Its par
 
 **Dec 14, 2026**
 
+- **Notes and full search:** add your own note to a pin, and search the whole text of every pinned answer.
 - **Export / import:** back up all pins and todos to a file from settings, and merge them back in.
 - **Unpin from the pinned list:** each pin in the pinned bar's list has an × to unpin it.
 - **Renamed to Claude Tools:** one extension for all the claude.ai tools, with a side panel restyled to match Claude.

@@ -14,6 +14,8 @@ export interface Pin {
   textHash: string;
   title: string;
   customTitle?: boolean;
+  /** Your own note on the pin ("use this for the Q3 deck"); searchable. */
+  note?: string;
   /** First 500 chars of plain text. */
   excerpt: string;
   /** Full response as Markdown (raw from the API, or rendered text in DOM mode). */
