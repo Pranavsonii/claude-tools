@@ -2,7 +2,7 @@
 
     python scripts/store-assets.py
 
-Reads the still frames in docs/media/ and the icon in public/icons/, and writes PNGs to
+Reads the still frames in docs/media/ and the logo in docs/media/logo.png, and writes PNGs to
 release/store/. The stills are placed at their own size (no scaling), so they stay sharp.
 """
 from pathlib import Path
@@ -62,8 +62,8 @@ def framed(shot, radius=14):
 
 
 def mark(size):
-    """The bolt from the icon, without its tile."""
-    return Image.open(ROOT / "public" / "icons" / "icon-128.png").convert("RGBA").resize((size, size), Image.LANCZOS)
+    """The logo at the given size."""
+    return Image.open(MEDIA / "logo.png").convert("RGBA").resize((size, size), Image.LANCZOS)
 
 
 def wide_shot(still, title, out):
