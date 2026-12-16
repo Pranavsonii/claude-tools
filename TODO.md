@@ -113,6 +113,17 @@ when the API shape doesn't match. All selectors / endpoints live in `src/selecto
 - [x] Import only accepts real (UUID) chat ids
 - [x] `unlimitedStorage` permission, so many long pins can't hit Chrome's ~10 MB cap
 
+## 5f. Live test on real claude.ai (Dec 16)
+
+claude.ai now draws only the messages near the screen (blank spacers for the rest), and older
+answers get only a stand-in for their action row. Tested end to end on a real 16-message chat:
+20/20 checks pass, twice in a row.
+- [x] Match drawn answers to messages by their own id (`data-of`), not by counting (counting pinned the wrong answer)
+- [x] Jumps and scrollbar markers use the row spacers, so far, undrawn pins land exactly
+- [x] Ask claude.ai to draw older answers' action rows (a pointerover on the stand-in, retried), so every answer gets pin / todo / fold
+- [x] Drop "This block is not supported on your current device yet." placeholders from answer text (it became a todo card's title)
+- [ ] The demo chat in `scripts/demo-recorder` still uses the old markup; update it to the new one
+
 ## 6. Search
 - [~] Instant filter over title + excerpt
 

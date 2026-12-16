@@ -87,3 +87,26 @@ describe('normalizeSettings', () => {
     expect(normalizeSettings({ gauge: false, badge: 'no', extra: 1 })).toEqual({ ...DEFAULT_SETTINGS, gauge: false });
   });
 });
+
+describe('answer text', () => {
+  it('leaves out the placeholder claude.ai puts in place of tool steps', () => {
+    const c = parseConversation(
+      {
+        chat_messages: [
+          {
+            uuid: u(0),
+            index: 0,
+            sender: 'assistant',
+            content: [
+              { type: 'thinking', thinking: '…' },
+              { type: 'text', text: '```\nThis block is not supported on your current device yet.\n```' },
+              { type: 'text', text: 'Quick clarification first.' },
+            ],
+          },
+        ],
+      },
+      'c',
+    )!;
+    expect(c.messages[0].text).toBe('Quick clarification first.');
+  });
+});

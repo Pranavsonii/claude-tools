@@ -27,7 +27,8 @@ function messageText(m: Json): string {
   if (Array.isArray(content)) {
     const parts = content
       .filter((b): b is Json => isObj(b) && b.type === 'text' && typeof b.text === 'string')
-      .map((b) => b.text as string);
+      .map((b) => b.text as string)
+      .filter((t) => !API.unsupportedBlock.test(t));
     if (parts.length) return parts.join('\n\n');
   }
   const text = m[API.fields.text];

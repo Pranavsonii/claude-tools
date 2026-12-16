@@ -22,6 +22,20 @@ export const DOM = {
    * is added to the same row, after its last button.
    */
   actionCopyButton: ['[data-testid="action-bar-copy"]', 'button[aria-label="Copy"]', 'button[aria-label^="Copy" i]'],
+  /**
+   * claude.ai draws only the messages near the screen; the rest of the chat is blank spacers.
+   * Each drawn message sits inside an element carrying its message id in this attribute.
+   */
+  messageIdAttr: 'data-of',
+  /** The list of rows, one per message of the shown branch, in order (a blank spacer until drawn). */
+  transcriptRows: '[data-rocksteady-sizer]',
+  /** A drawn row's position in the shown branch (0 = first message). */
+  rowIndexAttr: 'data-index',
+  /**
+   * Older responses get only a stand-in for their action row (Copy, 👍, …) until the pointer
+   * comes over it; then claude.ai draws the real row, which our buttons join.
+   */
+  deferredActions: '[data-testid="message-actions"][data-deferred]',
   /** Headings used for auto titles when only the DOM is available. */
   headings: 'h1, h2, h3, h4',
 };
@@ -35,6 +49,11 @@ export const API = {
   completionPath: new RegExp(`/api/organizations/(${UUID})/chat_conversations/(${UUID})/(?:completion|retry_completion)`, 'i'),
   /** Any org-scoped API call (used to learn the org id). Group: org id. */
   orgPath: new RegExp(`/api/organizations/(${UUID})/`, 'i'),
+  /**
+   * Text claude.ai puts in place of a tool step (web search, …) when the data is fetched
+   * without render_all_tools; not part of the answer.
+   */
+  unsupportedBlock: /^\s*(?:```\s*)?This block is not supported on your current device yet\.?\s*(?:```)?\s*$/i,
   conversationUrl: (orgId: string, chatId: string) =>
     `/api/organizations/${orgId}/chat_conversations/${chatId}?tree=True&rendering_mode=messages&render_all_tools=true`,
   organizationsUrl: '/api/organizations',

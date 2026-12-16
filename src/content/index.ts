@@ -216,6 +216,25 @@ function scrollerFor(el: Element): Element {
   return document.scrollingElement ?? document.documentElement;
 }
 
+/**
+ * Ask claude.ai to draw the real action row of responses that only have its stand-in, as it
+ * does when the pointer comes over one, so every response gets our buttons. A pointer event
+ * rather than focus, which would pull the cursor out of the reply box. Once per stand-in.
+ */
+const askedToDraw = new WeakMap<Element, number>();
+function drawActionRows(els: Element[]): void {
+  for (const el of els) askToDraw(el.querySelector(DOM.deferredActions));
+}
+/** A row just drawn may not listen yet: ask again a few times until the stand-in is replaced. */
+function askToDraw(standIn: Element | null): void {
+  if (!standIn?.isConnected || !standIn.matches(DOM.deferredActions)) return;
+  const tries = askedToDraw.get(standIn) ?? 0;
+  if (tries >= 4) return;
+  askedToDraw.set(standIn, tries + 1);
+  (standIn.querySelector('button') ?? standIn).dispatchEvent(new PointerEvent('pointerover', { bubbles: true, composed: true }));
+  setTimeout(() => askToDraw(standIn), 400 * (tries + 1));
+}
+
 // ---------- mapping ----------
 
 function refreshEntries(): void {
@@ -225,8 +244,18 @@ function refreshEntries(): void {
 
   const domTexts = els.map(domTextOf);
   const apiMsgs = state.conv ? state.branch.filter((m) => m.sender === 'assistant') : [];
-  const mapping = apiMsgs.length ? mapDomToApi(domTexts, apiMsgs.map((m) => m.text)) : els.map(() => null);
+  let mapping: (number | null)[] = els.map(() => null);
+  if (apiMsgs.length) {
+    // Drawn messages carry their own id: use it. Text matching is only for those that don't
+    // (older claude.ai markup), since only some messages are drawn and counting can't line them up.
+    const byId = new Map(apiMsgs.map((m, j) => [m.uuid, j]));
+    const ids = els.map((el) => byId.get(el.closest(`[${DOM.messageIdAttr}]`)?.getAttribute(DOM.messageIdAttr) ?? ''));
+    mapping = ids.some((j) => j !== undefined)
+      ? ids.map((j) => j ?? null)
+      : mapDomToApi(domTexts, apiMsgs.map((m) => m.text));
+  }
 
+  drawActionRows(els);
   state.entries = els.map((el, i) => {
     const domText = domTexts[i];
     const domHash = domHashOf(el, domText);
@@ -312,6 +341,27 @@ function barFrame(): { top: number; left: number; width: number } | null {
   return { top: headerCache.top + 8, left: r.left + (r.width - width) / 2, width };
 }
 
+/**
+ * The row for branch position `pos` in claude.ai's list of messages: the message itself when
+ * it's drawn, otherwise the blank spacer standing in for it (same place, same height). Null
+ * when the page has no such list.
+ */
+function rowAt(pos: number): Element | null {
+  const list = document.querySelector(DOM.transcriptRows);
+  if (!list) return null;
+  const rows = list.children;
+  // Line positions up with any drawn row, which carries its own position.
+  let offset = 0;
+  for (let k = 0; k < rows.length; k++) {
+    const at = rows[k].getAttribute(DOM.rowIndexAttr);
+    if (at !== null) {
+      offset = k - Number(at);
+      break;
+    }
+  }
+  return rows[pos + offset] ?? null;
+}
+
 function pinFor(info: MsgInfo): Pin | undefined {
   return state.pins.find((p) => p.id === info.id) ?? state.pins.find((p) => p.textHash === info.domHash);
 }
@@ -335,10 +385,12 @@ function markers(status: Record<string, PinStatus>): Marker[] {
     if (status[p.id] === 'other-branch' || status[p.id] === 'missing') continue;
     let y: number | null = null;
     const el = findPinned(p);
-    if (el) y = el.getBoundingClientRect().top - originTop + sc.scrollTop;
-    else if (p.mode === 'api' && state.branchPos.has(p.id)) {
+    const pos = p.mode === 'api' ? state.branchPos.get(p.id) : undefined;
+    const row = el ?? (pos !== undefined ? rowAt(pos) : null);
+    if (row) y = row.getBoundingClientRect().top - originTop + sc.scrollTop;
+    else if (pos !== undefined) {
       anchors ??= anchorsIn(sc);
-      y = estimateY(anchors, state.branchPos.get(p.id)!);
+      y = estimateY(anchors, pos);
     }
     if (y !== null) out.push({ id: p.id, title: p.title, frac: Math.min(1, Math.max(0, y / height)) });
   }
@@ -646,6 +698,20 @@ async function jumpTo(pin: Findable): Promise<JumpResult> {
     return { ok: false, reason };
   };
   const targetPos = pin.mode === 'api' ? state.branchPos.get(pin.id) : undefined;
+
+  // claude.ai keeps a blank spacer where each undrawn message goes: scroll it into view and
+  // wait for the message to be drawn there.
+  const row = targetPos !== undefined ? rowAt(targetPos) : null;
+  if (row) {
+    row.scrollIntoView({ block: 'center' });
+    for (let i = 0; i < 8; i++) {
+      await waitForChange(scroller, 300);
+      if (token !== jumpToken) return { ok: false, reason: 'timeout' };
+      refreshEntries();
+      const el = findPinned(pin);
+      if (el) return land(el);
+    }
+  }
   let stuckSince = 0;
   let stalls = 0;
 
