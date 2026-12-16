@@ -1,3 +1,5 @@
+<img src="docs/media/logo.png" width="96" height="96" alt="Supertools for Claude logo">
+
 # Supertools for Claude
 
 **Long Claude chats, easy to come back to.**
