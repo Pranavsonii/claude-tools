@@ -3,6 +3,7 @@ import asyncio, sys, tempfile
 D = sys.argv[1]
 sys.argv = [sys.argv[0], D, "out"]
 import record, demo
+demo.VIRTUAL = False  # indexes into every answer: draw them all
 from playwright.async_api import async_playwright
 SAMPLE = """async (ms) => { const host = document.getElementById('claude-pins-overlay'); const out = [];
   const t0 = performance.now(); while (performance.now() - t0 < ms) { out.push(window.__btnState?.() ?? '?'); await new Promise(r => requestAnimationFrame(r)); }

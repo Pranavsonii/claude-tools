@@ -1,13 +1,14 @@
 import asyncio, sys, tempfile
 sys.argv = [sys.argv[0], "C:/wamp64/www/claude-ext/dist", "out"]
 import record, demo
+demo.VIRTUAL = False  # indexes into every answer: draw them all
 from playwright.async_api import async_playwright
 # Put a code block (header with its own Copy button + <pre>) at the top of every response.
 # variant 1: action row Copy keeps data-testid; variant 2: no testid anywhere (aria-label only).
 INJECT = """
 document.addEventListener('DOMContentLoaded', () => {
   const noTestId = location.hash === '#plain';
-  document.querySelectorAll('.font-claude-response').forEach(b => {
+  document.querySelectorAll('.msg-ai .body').forEach(b => {
     const w = document.createElement('div');
     w.className = 'codewrap';
     w.innerHTML = '<div class="code-hdr"><span>python</span><button aria-label="Copy">c</button></div><pre><code>print(1)</code></pre>';

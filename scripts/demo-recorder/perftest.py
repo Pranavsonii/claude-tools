@@ -3,6 +3,7 @@ import asyncio, sys, tempfile
 DIST = sys.argv[1]
 sys.argv = [sys.argv[0], "C:/wamp64/www/claude-ext/dist", "out"]
 import demo
+demo.VIRTUAL = False  # indexes into every answer: draw them all
 base = list(demo.TURNS)
 demo.TURNS = [(q + f" (round {k})", a.replace("\n", f" (round {k})\n", 1)) for k in range(40) for q, a in base]
 import record

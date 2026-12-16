@@ -3,6 +3,7 @@ import asyncio, sys, tempfile
 D = sys.argv[1]
 sys.argv = [sys.argv[0], D, "out"]
 import demo
+demo.VIRTUAL = False  # indexes into every answer: draw them all
 base = list(demo.TURNS)
 demo.TURNS = [(q + f" (round {k})", a.replace("\n", f" (round {k})\n", 1)) for k in range(10) for q, a in base]
 import record

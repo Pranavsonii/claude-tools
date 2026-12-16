@@ -1,5 +1,14 @@
-"""Demo chat content + a page that looks like a plain chat UI, with the DOM hooks the
-extension reads (div[data-is-streaming], .font-claude-response, Copy button, header, composer)."""
+"""Demo chat content + a page that looks like a plain chat UI, laid out the way claude.ai is
+(Dec 2026), with the hooks the extension reads:
+
+- one row per message in a list (`[data-rocksteady-sizer]`), each drawn row carrying its
+  position (`data-index`) and its message id (`data-of`);
+- only rows near the screen are drawn; the rest are blank spacers of the same height;
+- the newest answer has its action row (Copy, 👍, 👎); older answers only a stand-in
+  (`[data-testid=message-actions][data-deferred]`) until the pointer comes over it.
+
+Set VIRTUAL = False to draw every row (the check scripts that index into all answers do).
+"""
 
 import html
 import json
@@ -9,6 +18,7 @@ ORG = "11111111-2222-4333-8444-555555555555"
 CHAT = "c0ffee00-1111-4222-8333-444455556666"
 ROOT = "00000000-0000-4000-8000-000000000000"
 TITLE = "Launch plan for Brewlog"
+VIRTUAL = True
 
 TURNS = [
     (
@@ -125,6 +135,11 @@ def uid(n: int) -> str:
     return f"aaaaaaaa-0000-4000-8000-{n:012d}"
 
 
+def answer_id(i: int) -> str:
+    """Message id of answer i (0-based); messages alternate question, answer."""
+    return uid(2 * i + 2)
+
+
 def conversation() -> dict:
     msgs, parent, n = [], ROOT, 0
     for q, a in TURNS:
@@ -155,18 +170,33 @@ ICON = {
 
 
 def page_html() -> str:
-    body = []
-    for q, a in TURNS:
-        body.append(f'<div class="msg-user"><div class="bubble">{html.escape(q)}</div></div>')
-        body.append(
-            '<div data-is-streaming="false" class="msg-ai"><div class="font-claude-response">'
-            + md_to_html(a)
-            + '</div><div class="actions">'
-            + f'<button class="act" data-testid="action-bar-copy" aria-label="Copy">{ICON["copy"]}</button>'
-            + f'<button class="act" aria-label="Good response">{ICON["up"]}</button>'
-            + f'<button class="act" aria-label="Bad response">{ICON["down"]}</button>'
-            + "</div></div>"
-        )
+    actions = (
+        '<div class="actions" data-testid="message-actions">'
+        + f'<button class="act" data-testid="action-bar-copy" aria-label="Copy">{ICON["copy"]}</button>'
+        + f'<button class="act" aria-label="Good response">{ICON["up"]}</button>'
+        + f'<button class="act" aria-label="Bad response">{ICON["down"]}</button>'
+        + "</div>"
+    )
+    stand_in = (
+        '<div class="actions" data-testid="message-actions" data-deferred="">'
+        '<button class="standin" aria-label="Show message actions"></button></div>'
+    )
+    rows, n = [], len(TURNS) * 2
+    for t, (q, a) in enumerate(TURNS):
+        for k, sender in ((2 * t, "human"), (2 * t + 1, "assistant")):
+            head = (
+                f'<div class="shell-turn" data-testid="transcript-row" data-index="{k}">'
+                f'<article data-transcript-row="true" data-of="{uid(k + 1)}" data-message-position="{k + 1}" data-message-count="{n}">'
+            )
+            if sender == "human":
+                inner = f'<div class="msg-user" data-testid="user-message"><div class="bubble">{html.escape(q)}</div></div>'
+            else:
+                newest = t == len(TURNS) - 1
+                inner = (
+                    '<div class="msg-ai" data-testid="assistant-message" data-is-streaming="false">'
+                    f'<div class="body">{md_to_html(a)}</div>{actions if newest else stand_in}</div>'
+                )
+            rows.append(head + inner + "</article></div>")
     conv_url = f"/api/organizations/{ORG}/chat_conversations/{CHAT}?tree=True&rendering_mode=messages&render_all_tools=true"
     return f"""<!doctype html><html><head><meta charset="utf-8"><title>{TITLE}</title>
 <style>
@@ -182,6 +212,8 @@ aside .muted {{ font-size: 12px; color: #8b887e; margin: 18px 10px 6px; }}
 header {{ position: sticky; top: 0; z-index: 5; height: 56px; display: flex; align-items: center; padding: 0 24px; background: rgba(247,246,242,.92); backdrop-filter: blur(8px); border-bottom: 1px solid #e7e4db; font-weight: 600; }}
 .scroll {{ flex: 1; overflow-y: auto; }}
 .thread {{ max-width: 720px; margin: 0 auto; padding: 24px 24px 170px; }}
+[data-rocksteady-sizer] {{ position: relative; }}
+.shell-turn {{ display: flow-root; }}
 .msg-user {{ display: flex; justify-content: flex-end; margin: 26px 0 14px; }}
 .bubble {{ background: #e9e6dc; padding: 10px 16px; border-radius: 16px; max-width: 78%; }}
 .msg-ai {{ margin: 0 0 8px; }}
@@ -192,7 +224,8 @@ header {{ position: sticky; top: 0; z-index: 5; height: 56px; display: flex; ali
 table {{ border-collapse: collapse; margin: 10px 0; font-size: 14.5px; width: 100%; }}
 th, td {{ text-align: left; padding: 7px 10px; border-bottom: 1px solid #e2dfd6; }}
 th {{ font-weight: 600; }}
-.actions {{ display: flex; gap: 2px; margin-top: 6px; color: #77746b; }}
+.actions {{ display: flex; gap: 2px; margin-top: 6px; min-height: 30px; color: #77746b; }}
+.standin {{ width: 1px; height: 30px; margin: 0; padding: 0; border: 0; background: transparent; pointer-events: none; }}
 .act {{ width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 7px; background: none; color: inherit; cursor: pointer; }}
 .act:hover {{ background: #ebe8df; }}
 .composer-wrap {{ position: absolute; left: 0; right: 0; bottom: 0; padding: 28px 24px 18px; display: flex; justify-content: center; pointer-events: none; background: linear-gradient(rgba(247,246,242,0), #f7f6f2 40%); }}
@@ -203,7 +236,49 @@ th {{ font-weight: 600; }}
 <div class="item">New chat</div><div class="muted">Recents</div>
 <div class="item on">{TITLE}</div><div class="item">Portfolio redesign ideas</div><div class="item">Postgres indexing questions</div><div class="item">Weekend trip to Udaipur</div></aside>
 <div class="col"><header>{TITLE}</header>
-<div class="scroll"><div class="thread">{''.join(body)}</div></div>
+<div class="scroll"><div class="thread" data-testid="transcript-list" data-turns="true"><div data-rocksteady-sizer=""></div></div></div>
 <div class="composer-wrap"><div class="composer"><div class="ProseMirror" contenteditable="true">Reply…</div></div></div></div>
-<script>fetch({json.dumps(conv_url)}).catch(()=>{{}});</script>
+<script>
+(() => {{
+  const ROWS = {json.dumps(rows)};
+  const ACTIONS = {json.dumps(actions)};
+  const VIRTUAL = {json.dumps(VIRTUAL)};
+  const BUFFER = 120;  // px drawn above and below the screen (small, so short demos still have undrawn rows)
+  const sizer = document.querySelector('[data-rocksteady-sizer]');
+  const scroller = document.querySelector('.scroll');
+  const make = (h) => {{ const t = document.createElement('template'); t.innerHTML = h; return t.content.firstElementChild; }};
+  const spacer = (h) => {{ const d = document.createElement('div'); d.style.height = h + 'px'; return d; }};
+
+  // Draw everything once to learn each row's height, like the real list measures rows.
+  sizer.innerHTML = ROWS.join('');
+  const heights = [...sizer.children].map((c) => c.offsetHeight);
+  const drawn = ROWS.map(() => true);
+
+  function update() {{
+    if (!VIRTUAL) return;
+    const origin = sizer.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    const top = scroller.scrollTop - BUFFER, bottom = scroller.scrollTop + scroller.clientHeight + BUFFER;
+    let y = origin;
+    for (let i = 0; i < ROWS.length; i++) {{
+      const child = sizer.children[i];
+      if (drawn[i]) heights[i] = child.offsetHeight;  // folding changes heights: keep them current
+      const near = (y + heights[i] > top && y < bottom) || i === ROWS.length - 1;  // the tail stays drawn
+      if (near && !drawn[i]) {{ child.replaceWith(make(ROWS[i])); drawn[i] = true; }}
+      else if (!near && drawn[i]) {{ child.replaceWith(spacer(heights[i])); drawn[i] = false; }}
+      y += heights[i];
+    }}
+  }}
+  let raf = 0;
+  scroller.addEventListener('scroll', () => {{ cancelAnimationFrame(raf); raf = requestAnimationFrame(update); }}, {{ passive: true }});
+  addEventListener('resize', update);
+  update();
+
+  // The pointer coming over a stand-in draws the real action row (claude.ai does the same).
+  document.addEventListener('pointerover', (e) => {{
+    const standIn = e.target instanceof Element && e.target.closest('[data-testid="message-actions"][data-deferred]');
+    if (standIn) standIn.replaceWith(make(ACTIONS));
+  }});
+}})();
+fetch({json.dumps(conv_url)}).catch(()=>{{}});
+</script>
 </body></html>"""

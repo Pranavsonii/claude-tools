@@ -122,7 +122,7 @@ answers get only a stand-in for their action row. Tested end to end on a real 16
 - [x] Jumps and scrollbar markers use the row spacers, so far, undrawn pins land exactly
 - [x] Ask claude.ai to draw older answers' action rows (a pointerover on the stand-in, retried), so every answer gets pin / todo / fold
 - [x] Drop "This block is not supported on your current device yet." placeholders from answer text (it became a todo card's title)
-- [ ] The demo chat in `scripts/demo-recorder` still uses the old markup; update it to the new one
+- [x] The demo chat in `scripts/demo-recorder` uses the new layout too (drawn rows + spacers, message ids, action-row stand-ins); all scenes and check scripts pass on it
 
 ## 6. Search
 - [~] Instant filter over title + excerpt

@@ -1,6 +1,7 @@
 import asyncio, sys, tempfile
 sys.argv = [sys.argv[0], "C:/wamp64/www/claude-ext/dist", "out"]
 import record, demo
+demo.VIRTUAL = False  # indexes into every answer: draw them all
 from playwright.async_api import async_playwright
 D = "C:/wamp64/www/claude-ext/dist"
 async def main():

@@ -1,4 +1,4 @@
-"""Record the real Claude Pins extension on a local demo chat and save GIFs.
+"""Record the real Supertools for Claude extension on a local demo chat and save GIFs.
 
 usage: python record.py <dist_dir> <out_dir> [scene ...]   (no scene = smoke screenshot)
 """
@@ -198,6 +198,18 @@ async def wheel(page, dy, steps=12):
     await asyncio.sleep(0.5)
 
 
+def answer(i: int, inner: str = "") -> str:
+    """Selector for answer i (0-based), or something inside it."""
+    return f'[data-of="{demo.answer_id(i)}"] {inner}'.strip()
+
+
+async def action(page, i: int, kind: str):
+    """Centre of the extension's pin / todo / fold button on answer i, once claude.ai's row is drawn."""
+    sel = answer(i, f'[data-claude-pins-action="{kind}"]')
+    await page.wait_for_selector(sel, timeout=8000)
+    return await light_box(page, sel)
+
+
 async def open_chat(ctx, reset_storage=True, ext_page=None):
     if reset_storage and ext_page:
         await ext_page.evaluate("chrome.storage.local.clear()")
@@ -213,14 +225,13 @@ async def open_chat(ctx, reset_storage=True, ext_page=None):
 
 async def scene_pin(ctx, ext):
     page = await open_chat(ctx, ext_page=ext)
-    await scroll_to(page, "document.querySelectorAll('[data-is-streaming]')[1]", "start")
+    await scroll_to(page, f"document.querySelector('{answer(1)}')", "start")
     await page.evaluate("document.querySelector('.scroll').scrollBy(0, -70)")
     await asyncio.sleep(0.5)
     rec = Recorder(page)
     await rec.start()
     await asyncio.sleep(0.6)
-    pin = await light_box(page, '[data-claude-pins-action="pin"]', 1)
-    await click(page, pin)
+    await click(page, await action(page, 1, "pin"))
     await asyncio.sleep(1.4)
     # read on: scroll down past a couple of answers
     await glide(page, (760, 520), 20)
@@ -240,7 +251,7 @@ async def scene_todos(ctx, ext):
     rec = Recorder(page)
     await rec.start()
     await asyncio.sleep(0.5)
-    await click(page, await light_box(page, '[data-claude-pins-action="todo"]', 0))
+    await click(page, await action(page, 0, "todo"))
     await asyncio.sleep(1.4)
     # "Next week" items start unticked: tick "Invite 20 testers" (5th row). Its checkbox sits left of the text.
     x, y, w = await shadow_box(page, "txt", 4, full=True)
